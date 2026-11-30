@@ -885,3 +885,16 @@ code {
 .icon-page button { position: relative; }
 .icon-tick { position: absolute; right: 1px; top: 1px; color: var(--accent); stroke-width: 3; }
 .icon-page p { color: var(--text-muted); font-size: 13px; }
+
+.card-preview { display:flex; align-items:center; justify-content:center; width:100%; min-height:98px; padding:10px; margin-bottom:8px; background:var(--bg-soft); border-radius:8px; color:var(--text); font-size:12px; }
+.preview-root,.preview-branch > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.preview-root { max-width:80%; padding:3px 7px; color:var(--accent); background:var(--bg-elevated); border:1px solid var(--border-strong); border-radius:5px; font-weight:600; }
+.preview-root:has(+ .preview-branches) { max-width:40%; }
+.preview-branches { position:relative; min-width:0; padding-left:14px; }
+.preview-branches::before { content:''; position:absolute; top:50%; left:0; width:14px; border-top:1px solid var(--border-strong); }
+.preview-branch { position:relative; display:flex; align-items:center; padding-left:9px; height:21px; }
+.preview-branch::before { content:''; position:absolute; inset:0 auto 0 0; border-left:1px solid var(--border-strong); }
+.preview-branch:first-child::before { top:50%; }
+.preview-branch:last-child::before { bottom:50%; }
+.preview-branch::after { content:''; position:absolute; left:0; top:50%; width:6px; border-top:1px solid var(--border-strong); }
+.preview-more { font-size:11px; color:var(--text-muted); }

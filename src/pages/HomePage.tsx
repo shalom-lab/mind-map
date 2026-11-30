@@ -1,3 +1,4 @@
+import { MapPreview } from '../components/MapPreview'
 import { useMemo, useState } from 'react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { RenameModal } from '../components/RenameModal'
@@ -138,6 +139,7 @@ export function HomePage({
                 className="map-card-main"
                 onClick={() => onOpen(item.id)}
               >
+                <MapPreview root={item.mindMap.root} />
                 <strong className="map-title">{item.title || '未命名导图'}</strong>
                 <span className="map-meta">{formatTime(item.updatedAt)}</span>
               </button>
