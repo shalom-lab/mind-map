@@ -1,6 +1,40 @@
 import { useEffect, useState } from 'react'
 import type { MindMapInstance } from 'simple-mind-map'
-import { Shrink, Expand, Minus, Plus, Presentation, Map as MapIcon, Search, Scan } from 'lucide-react'
+import { Shrink, Expand, LocateFixed, Minus, Plus, Presentation, Map as MapIcon, Search, Scan } from 'lucide-react'
+import type { MindMapNode } from '../types/map'
+
+function branchDepth(node: MindMapNode | null): number {
+  let depth = 0
+  for (const child of node?.children ?? []) {
+    depth = Math.max(depth, 1 + branchDepth(child))
+  }
+  return depth
+}
+
+function ExpansionLevel({ api }: { api: MindMapInstance }) {
+  const [depth, setDepth] = useState(() => branchDepth(api.renderer.renderTree))
+  useEffect(() => {
+    const refresh = () => setDepth(branchDepth(api.renderer.renderTree))
+    refresh()
+    api.on('data_change', refresh)
+    return () => api.off('data_change', refresh)
+  }, [api])
+
+  function expand(level: string) {
+    api.execCommand('CLEAR_ACTIVE_NODE')
+    if (level === 'all') api.execCommand('EXPAND_ALL')
+    else api.execCommand('UNEXPAND_TO_LEVEL', Number(level))
+  }
+
+  if (depth < 2) return null
+  return <select className="expand-level" aria-label="展开到指定层级" title="从中心主题向外展开"
+    value="" onChange={event => expand(event.target.value)} onKeyDown={event => event.stopPropagation()}>
+    <option value="" disabled>展开层级</option>
+    {Array.from({ length: depth - 1 }, (_, index) =>
+      <option key={index} value={index + 1}>展开到第 {index + 1} 级</option>)}
+    <option value="all">展开全部</option>
+  </select>
+}
 
 function Miniature({ api }: { api: MindMapInstance }) {
   const [preview, setPreview] = useState<{ url: string; box: Record<string,string> } | null>(null)
@@ -59,7 +93,11 @@ export function CanvasNavigation({ api }: { api: MindMapInstance }) {
     </form>}
     <button onClick={() => api.view.narrow()} aria-label="缩小"><Minus /></button><output>{Math.round(scale*100)}%</output>
     <button onClick={() => api.view.enlarge()} aria-label="放大"><Plus /></button>
+    <button title="回到中心主题，保留当前缩放" onClick={() => {
+      if (api.renderer.root) api.renderer.moveNodeToCenter(api.renderer.root, false)
+    }}><LocateFixed />回到中心</button>
     <button onClick={() => api.view.fit()}><Scan />适应画布</button>
+    <ExpansionLevel api={api} />
     <button aria-pressed={mini} onClick={() => setMini(!mini)}><MapIcon />小地图</button>
     <button aria-pressed={find} onClick={toggleFind}><Search />查找替换</button>
     <button onClick={() => { const task = full ? document.exitFullscreen() : document.querySelector('.editor')!.requestFullscreen()

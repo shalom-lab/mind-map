@@ -1,6 +1,14 @@
 declare module 'simple-mind-map' {
   export type MindMapOptions = Record<string, unknown>
 
+  export interface RenderNode {
+    isRoot: boolean
+    isGeneralization: boolean
+    active(): void
+    getStyle(key: string): unknown
+    getData(key: string): unknown
+  }
+
   export interface MindMapInstance {
     getConfig(key: string): unknown
     updateConfig(options: Record<string, unknown>): void
@@ -8,7 +16,11 @@ declare module 'simple-mind-map' {
     select: { hasSelectRange(): boolean }
     renderer: {
       beingCopyData: unknown[] | null
-      activeNodeList: { isRoot: boolean; isGeneralization: boolean; getStyle(key: string): unknown; getData: (key: string) => unknown }[]
+      activeNodeList: RenderNode[]
+      root: RenderNode | null
+      renderTree: import('./types/map').MindMapNode | null
+      findNodeByUid(uid: unknown): RenderNode | null | undefined
+      moveNodeToCenter(node: RenderNode, resetScale?: boolean): void
       copy: () => void
       cut: () => void
       paste: () => Promise<void>

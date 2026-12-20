@@ -4,13 +4,15 @@ import type { Content } from 'mdast'
 import { normalizeFullData, titleFromNode, type MindMapNode } from '../types/map'
 
 function textOf(part: Content): string {
+  if (part.type === 'break') return '\n'
   if ('value' in part) return part.value
   if ('children' in part) return part.children.map(textOf).join('')
   return part.type === 'image' ? part.alt ?? '' : ''
 }
 
-export function markdownTree(markdown: string, title: string): MindMapNode {
-  const root: MindMapNode = { data: { text: title }, children: [] }
+export function markdownBranches(markdown: string): MindMapNode[] {
+  const branches: MindMapNode[] = []
+  const root: MindMapNode = { data: { text: '' }, children: branches }
   const stack = [{ depth: 0, node: root }]
   function append(parent: MindMapNode, text: string) {
     const child: MindMapNode = { data: { text }, children: [] }
@@ -21,19 +23,26 @@ export function markdownTree(markdown: string, title: string): MindMapNode {
     if (part.type === 'list') {
       for (const item of part.children) {
         const [first, ...rest] = item.children
-        const child = append(parent, first?.type === 'paragraph' ? textOf(first) : '')
-        for (const block of first?.type === 'paragraph' ? rest : item.children) addPart(child, block)
+        const label = first && first.type !== 'list' ? textOf(first).trim() : ''
+        const child = label ? append(parent, label) : parent
+        for (const block of first?.type === 'list' ? item.children : rest) addPart(child, block)
       }
     } else if (textOf(part).trim()) append(parent, textOf(part))
   }
-  for (const part of fromMarkdown(markdown).children) {
+  for (const part of fromMarkdown(markdown.replace(/^\uFEFF/, '')).children) {
     if (part.type === 'heading') {
+      if (!textOf(part).trim()) continue
       while (stack.length > 1 && stack.at(-1)!.depth >= part.depth) stack.pop()
       stack.push({ depth: part.depth, node: append(stack.at(-1)!.node, textOf(part)) })
     } else addPart(stack.at(-1)!.node, part)
   }
-  if (!root.children!.length) throw new Error('Markdown 中没有可导入的内容。')
-  return root.children!.length === 1 ? root.children![0]! : root
+  if (!branches.length) throw new Error('Markdown 中没有可导入的内容。')
+  return branches
+}
+
+export function markdownTree(markdown: string, title: string): MindMapNode {
+  const children = markdownBranches(markdown)
+  return children.length === 1 ? children[0] : { data: { text: title }, children }
 }
 
 function validateTree(value: unknown): asserts value is MindMapNode {

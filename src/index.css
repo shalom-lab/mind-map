@@ -720,6 +720,17 @@ code {
 .import-dialog fieldset > label { margin-right: .8rem; }
 .import-dialog .field { margin-top: 1rem; }
 .import-dialog textarea { resize: vertical; width: 100%; padding: .7rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+.markdown-branch .modal-header h2 { font-size: 16px; }
+.markdown-branch .modal-header .btn { display: inline-flex; align-items: center; gap: 5px; }
+.branch-target, .branch-summary { font-size: 12px; color: var(--text-muted); }
+.branch-target { display: flex; align-items: baseline; gap: 5px; margin: 0 0 10px; white-space: nowrap; }
+.branch-target strong, .branch-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branch-target strong { color: var(--accent); font-weight: 600; }
+.markdown-branch textarea { display: block; min-height: 120px; max-height: 44dvh; font-size: 13px; line-height: 1.65; }
+.markdown-branch textarea:focus { outline: 2px solid var(--accent-glow); border-color: var(--accent); }
+.branch-summary { margin-top: 7px; }
+.branch-error { color: var(--danger); }
+.markdown-branch .modal-footer { justify-content: flex-end; }
 
 .map-tools {
   align-self: center; width: max-content; max-width: calc(100% - 1.5rem);
@@ -753,6 +764,8 @@ code {
 .canvas-navigation > button { display: inline-flex; align-items: center; gap: 4px; padding: 5px 7px; color: inherit; border: none; background: none; border-radius: 5px; cursor: pointer; }
 .canvas-navigation > button svg { width: 16px; height: 16px; }
 .canvas-navigation > button:hover, .canvas-navigation > button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.canvas-navigation .expand-level { width: 6.8em; padding: 4px; font: inherit; color: inherit; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 5px; cursor: pointer; }
+.canvas-navigation .expand-level:hover { color: var(--accent); border-color: var(--accent); }
 .map-mini, .canvas-search { position: absolute; z-index: 4; bottom: calc(100% + 8px); left: .75rem; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); }
 .map-mini { width: 200px; height: 120px; touch-action: none; overflow: hidden; cursor: grab; }
 .map-mini img { width: 100%; height: 100%; object-fit: contain; }
@@ -842,6 +855,8 @@ code {
 .editable-outline ul { margin-left: 7px; padding-left: 8px; border-left: 1px solid var(--border); }
 .outline-row { display: flex; align-items: center; border-radius: 6px; min-width: 0; }
 .outline-row:hover, .outline-row:focus-within { background: var(--bg-soft); }
+.outline-row:has([aria-current=true]) { background: var(--accent-soft); }
+.map-panel .outline-title[aria-current=true] { color: var(--accent); font-weight: 600; }
 .map-panel .outline-title { flex: 1; text-align: left; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .map-panel .outline-pencil { display: grid; place-items: center; flex: none; padding: 6px; color: var(--text-muted); }
 .outline-edit { margin: 3px 0; border: 1px solid var(--accent); background: var(--bg-elevated); border-radius: 6px; box-shadow: 0 0 0 2px var(--accent-soft); }

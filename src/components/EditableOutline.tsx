@@ -4,7 +4,7 @@ import Quill from 'quill'
 import type { MindMapInstance } from 'simple-mind-map'
 import type { MindMapNode } from '../types/map'
 
-type Props = { api: MindMapInstance; node: MindMapNode }
+type Props = { api: MindMapInstance; node: MindMapNode; activeUid: unknown }
 
 function InlineEditor({ initial, rich, finish }: {
   initial: string; rich: boolean; finish: (value?: string) => void
@@ -44,7 +44,7 @@ function InlineEditor({ initial, rich, finish }: {
   </div>
 }
 
-export function EditableOutline({ api, node }: Props) {
+export function EditableOutline({ api, node, activeUid }: Props) {
   const [editing, setEditing] = useState<{ initial: string; rich: boolean } | null>(null)
   const { text, richText, uid } = node.data
   const label = useMemo(() => {
@@ -65,11 +65,12 @@ export function EditableOutline({ api, node }: Props) {
   }
   return <li>
     {editing ? <InlineEditor {...editing} finish={finish} /> : <div className="outline-row">
-      <button className="outline-title" title={label} onClick={() => api.execCommand('GO_TARGET_NODE', uid)}
+      <button className="outline-title" title={label} aria-current={!!uid && activeUid === uid}
+        onClick={() => api.execCommand('GO_TARGET_NODE', uid)}
         onDoubleClick={begin}>{label || '空白节点'}</button>
       <button className="outline-pencil" aria-label={'编辑节点文字：' + label} title="编辑节点文字" onClick={begin}><Pencil size={13} /></button>
     </div>}
     {!!node.children?.length && <ul>{node.children.map((child,i) =>
-      <EditableOutline key={String(child.data.uid ?? i)} api={api} node={child} />)}</ul>}
+      <EditableOutline key={String(child.data.uid ?? i)} api={api} node={child} activeUid={activeUid} />)}</ul>}
   </li>
 }

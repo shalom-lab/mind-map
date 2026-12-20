@@ -6,11 +6,13 @@ import { LayoutPreview } from './LayoutPreview'
 import { TextToolbar } from './TextToolbar'
 import { Eraser, Check, X } from 'lucide-react'
 import { NodeField, type NodeFieldKey } from './NodeField'
-import { useEffect, useRef, useState } from 'react'
-import type { MindMapInstance } from 'simple-mind-map'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import type { MindMapInstance, RenderNode } from 'simple-mind-map'
 import { LAYOUTS } from '../mindmap/layouts'
 import { THEMES } from '../mindmap/themes'
 import type { MindMapNode } from '../types/map'
+
+const MarkdownBranchDialog = lazy(() => import('./MarkdownBranchDialog'))
 
 type Props = {
   api: MindMapInstance | null
@@ -28,7 +30,7 @@ const icons: Record<string, string> = {
   关联线: '🧵', 外框: '🔳', 节点样式: '✏️', 基础样式: '🎛️', 主题: '🎨', 结构: '🗂️', 大纲: '📜',
   上移节点: '⬆️', 下移节点: '⬇️', 添加概要: '📑', 删除节点: '🗑️', 仅删除当前节点: '➖',
   清除节点样式: '🧽', 复制节点: '📄', 剪切节点: '✂️', 粘贴节点: '📋',
-  展开全部: '📂', 收起全部: '📁', 适应画布: '🔍',
+  展开全部: '📂', 收起全部: '📁', 适应画布: '🔍', 添加Markdown: '📥',
 }
 function ToolIcon({ label }: { label: string }) {
   return <span className="ui-emoji" aria-hidden="true">{icons[label]}</span>
@@ -54,6 +56,10 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme }:
   const menuRef = useRef<HTMLDivElement>(null)
   const [hint, setHint] = useState('')
   const [frameDialog, setFrameDialog] = useState(false)
+  const [markdownTarget, setMarkdownTarget] = useState<RenderNode | null>(null)
+  const activeNode = api?.renderer.activeNodeList[0]
+  const activeUid = activeNode?.getData('uid')
+  const outlineRef = useRef<HTMLUListElement>(null)
   const [painting, setPainting] = useState(false)
   useEffect(() => {
     if (!api) return
@@ -112,6 +118,12 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme }:
     api.on('data_change', refresh)
     return () => api.off('data_change', refresh)
   }, [api, panel])
+
+  useEffect(() => {
+    if (activeUid && panel === '大纲') {
+      outlineRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [activeUid, panel, outline?.data.uid])
 
   useEffect(() => {
     if (!menu) return
@@ -174,6 +186,17 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme }:
     <button key={label} className="btn" disabled={!api || (needsNode && !selected)}
       onClick={() => { setMenu(null); setHint(''); fn() }}><ToolIcon label={label} />{label}</button>
 
+  const markdownButton = (compact: boolean) => (
+    <button type="button" className="btn" disabled={!api || activeNode?.isGeneralization || api.renderer.activeNodeList.length > 1}
+      title={activeNode ? '将 Markdown 添加到单个选中节点下' : '将 Markdown 添加到中心主题下'}
+      onClick={() => {
+        setMenu(null)
+        setMarkdownTarget(activeNode ?? api?.renderer.root ?? null)
+      }}>
+      <ToolIcon label="添加Markdown" />{compact ? 'Markdown' : '添加 Markdown'}
+    </button>
+  )
+
   return <>
     <div className="map-tools" role="toolbar" aria-label="导图编辑工具">
       <div className="tool-group mode-group" role="group" aria-label="鼠标模式">
@@ -186,6 +209,7 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme }:
       </div>
       <div className="tool-group" role="group" aria-label="节点">
       {action('同级节点', () => command('INSERT_NODE'))}{action('子节点', () => command('INSERT_CHILD_NODE'))}
+      {markdownButton(true)}
       {action('删除', () => command('REMOVE_NODE'))}
       </div>
       <div className="tool-group" role="group" aria-label="节点内容与样式">
@@ -209,6 +233,13 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme }:
     </div>
     <div className="canvas-feedback" role="status">{hint || ((api?.renderer.activeNodeList.length ?? 0) > 1 ? `已选中 ${api?.renderer.activeNodeList.length} 个节点` : '')}</div>
     {api && <TextToolbar api={api} />}
+    {markdownTarget && api && <Suspense fallback={<div className="canvas-feedback" role="status">正在打开…</div>}>
+      <MarkdownBranchDialog api={api} target={markdownTarget} onClose={() => setMarkdownTarget(null)}
+        onAdded={count => {
+          setMarkdownTarget(null)
+          setHint(`已添加 ${count} 个分支，可撤销`)
+        }} />
+    </Suspense>}
     {frameDialog && api && <FrameDialog api={api} onClose={() => setFrameDialog(false)} />}
     {field && api && <NodeField field={field} api={api} onClose={() => setField(null)} />}
     <nav className="map-rail" aria-label="编辑面板">{panels.map(p =>
@@ -229,7 +260,9 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme }:
             <span>{t.label}{theme === t.value && <Check size={13} aria-hidden />}</span>
           </button>)}
         </div></section>)}
-      {panel === '大纲' && outline && api && <ul className="editable-outline"><EditableOutline node={outline} api={api} /></ul>}
+      {panel === '大纲' && outline && api && <ul ref={outlineRef} className="editable-outline">
+        <EditableOutline node={outline} api={api} activeUid={activeUid} />
+      </ul>}
       {panel === '基础样式' && api && <BaseStyles key={theme} api={api} onChange={onChange} />}
       {panel === '节点样式' && (selected ? <div className="style-inspector">
         <section className="property-section"><h3>文字</h3>
@@ -255,6 +288,7 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme }:
     }}>
       {menu.node && <>
         {nodeCommands.slice(0, 3).map(([label, cmd]) => action(label, () => command(cmd)))}
+        {markdownButton(false)}
         <hr />
         {nodeCommands.slice(3, 6).map(([label, cmd]) => action(label, () => command(cmd)))}
         <hr />
