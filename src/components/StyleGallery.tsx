@@ -38,7 +38,7 @@ export function StyleGallery({ kind, theme, layout, onTheme, onLayout }: Props) 
   ] : groups
   const term = query.trim().toLowerCase()
   const filtered = term ? choices.filter(item => (item.label + item.value).toLowerCase().includes(term))
-    : (filter === '精选' ? featured : filter === '收藏' ? favorites : recent).map(find).filter(Boolean)
+    : (filter === '精选' ? featured : filter === '收藏' ? favorites : recent).map(find).filter(item => item !== undefined)
 
   function choose(value: string) {
     saveRecent([value, ...recent.filter(v => v !== value)].slice(0, 8))
