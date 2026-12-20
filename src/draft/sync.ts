@@ -16,6 +16,7 @@ function draft(repo: string, doc: MapDocument): LocalMapRecord {
 export function createLocalMap(repo: string, title = '未命名导图', data?: MindMapFullData) {
   const doc = createDocument(title)
   if (data) doc.mindMap = data
+  else doc.mindMap.theme = { template: 'studio-iris', config: {} }
   return replaceLocal(undefined, draft(repo, doc))
 }
 

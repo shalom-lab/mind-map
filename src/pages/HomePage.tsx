@@ -2,6 +2,7 @@ import { MapPreview } from '../components/MapPreview'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { Star } from 'lucide-react'
 import { catalogNodes } from '../mindmap/catalog'
+import { readPreference } from '../preferences'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { RenameModal } from '../components/RenameModal'
 import { isConfigured, repositoryKey } from '../github/storage'
@@ -17,6 +18,8 @@ interface Props {
   busy: boolean
   onImport: () => void
   onNew: () => void
+  onTemplates: () => void
+  onDeleted: () => void
   onOpen: (id: string, uid?: string) => void
   onRename: (id: string, title: string) => Promise<void>
   onDelete: (id: string) => Promise<void>
@@ -42,6 +45,8 @@ export function HomePage({
   busy,
   onImport,
   onNew,
+  onTemplates,
+  onDeleted,
   onOpen,
   onRename,
   onDelete,
@@ -53,6 +58,8 @@ export function HomePage({
   const search = useDeferredValue(query.trim().toLowerCase())
   const [tag, setTag] = useState('')
   const [onlyStars, setOnlyStars] = useState(false)
+  const [order, setOrder] = useState('最近修改')
+  const [recent] = useState(() => readPreference<string[]>('recent:' + repositoryKey(settings), []))
   const starKey = 'mind-map.stars:' + repositoryKey(settings)
   const [stars, setStars] = useState<Set<string>>(() => {
     try { return new Set(JSON.parse(localStorage.getItem(starKey) || '[]')) }
@@ -76,12 +83,15 @@ export function HomePage({
     return { item, nodes, tags }
   }), [maps])
   const tags = useMemo(() => [...new Set(catalog.flatMap(row => row.tags))].sort(), [catalog])
-  const visible = useMemo(() => catalog.flatMap(({ item, nodes, tags }) => {
+  const matching = useMemo(() => catalog.flatMap(({ item, nodes, tags }) => {
     if ((onlyStars && !stars.has(item.id)) || (tag && !tags.includes(tag))) return []
     const titleMatches = item.title.toLowerCase().includes(search)
     const hit = titleMatches ? undefined : nodes.find(node => node.search.includes(search))
     return titleMatches || hit ? [{ item, hit, tags }] : []
   }), [catalog, search, tag, stars, onlyStars])
+  const visible = order === '最近访问'
+    ? matching.filter(row => recent.includes(row.item.id)).sort((a,b) => recent.indexOf(a.item.id) - recent.indexOf(b.item.id))
+    : matching
 
   const unsynced = maps.filter((m) => m.dirty || !m.path).length
 
@@ -109,6 +119,7 @@ export function HomePage({
             <span className="ui-emoji" aria-hidden="true">⚙️</span>设置
           </button>
           <button type="button" className="btn" onClick={onImport}>导入</button>
+          <button type="button" className="btn" onClick={onTemplates}>模板</button>
           <button type="button" className="btn primary" onClick={onNew}>
             新建导图
           </button>
@@ -141,6 +152,9 @@ export function HomePage({
         <button className="btn favorite-filter" aria-pressed={onlyStars} onClick={() => setOnlyStars(!onlyStars)}>
           <Star size={14} fill={onlyStars ? 'currentColor' : 'none'} />收藏
         </button>
+        <select aria-label="浏览顺序" value={order} onChange={e => setOrder(e.target.value)}>
+          <option>最近修改</option><option>最近访问</option>
+        </select>
         {(tags.length > 0 || tag) && <select aria-label="筛选标签" value={tag} onChange={e => setTag(e.target.value)}>
           <option value="">全部标签</option>
           {tags.map(name => <option value={name} key={name}>{name}</option>)}
@@ -160,7 +174,7 @@ export function HomePage({
       ) : visible.length === 0 ? (
         <div className="empty">
           <p>没有匹配的导图。</p>
-          <button className="btn" onClick={() => { setTag(''); setOnlyStars(false); setQuery('') }}>清除筛选</button>
+          <button className="btn" onClick={() => { setTag(''); setOnlyStars(false); setQuery(''); setOrder('最近修改') }}>清除筛选</button>
         </div>
       ) : (
         <ul className="map-grid">
@@ -171,7 +185,7 @@ export function HomePage({
                 className="map-card-main"
                 onClick={() => onOpen(item.id, hit?.uid)}
               >
-                <MapPreview root={item.mindMap.root} />
+                <MapPreview root={item.mindMap.root} record={item} />
                 <strong className="map-title">{item.title || '未命名导图'}</strong>
                 {hit && <span className="map-match">定位到 · {hit.title}</span>}
                 <span className="map-meta">{formatTime(item.updatedAt)}</span>
@@ -211,6 +225,7 @@ export function HomePage({
         </ul>
       )}
 
+      <button className="linkish deleted-link" onClick={onDeleted}>最近删除</button>
       <RenameModal
         open={Boolean(renaming)}
         title="重命名导图"

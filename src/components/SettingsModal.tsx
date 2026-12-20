@@ -13,6 +13,7 @@ import {
   type GithubSettings,
 } from '../github/types'
 import { ConfirmDialog } from './ConfirmDialog'
+import { readPreference, writePreference } from '../preferences'
 
 interface Props {
   initial: GithubSettings
@@ -28,6 +29,7 @@ export function SettingsModal({ initial, onClose, onSaved }: Props) {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
+  const [automatic, setAutomatic] = useState(() => readPreference('auto-sync:' + initial.repo.toLowerCase(), false))
 
   const handleSave = async () => {
     const next: GithubSettings = {
@@ -61,6 +63,9 @@ export function SettingsModal({ initial, onClose, onSaved }: Props) {
         return
       }
       setSaved(next)
+      const repo = next.repo.toLowerCase()
+      writePreference('auto-sync:' + repo, automatic)
+      window.dispatchEvent(new CustomEvent('map-auto-sync', { detail: { repo, enabled: automatic } }))
       setTokenInput('')
       onSaved(next)
       setMsg(`已保存并连接成功：${name}`)
@@ -104,7 +109,11 @@ export function SettingsModal({ initial, onClose, onSaved }: Props) {
             placeholder={DEFAULT_REPO_HINT}
             spellCheck={false}
             value={repoInput}
-            onChange={(e) => setRepoInput(e.target.value.trim())}
+            onChange={(e) => {
+              const repo = e.target.value.trim()
+              setRepoInput(repo)
+              setAutomatic(readPreference('auto-sync:' + repo.toLowerCase(), false))
+            }}
           />
         </label>
 
@@ -117,6 +126,8 @@ export function SettingsModal({ initial, onClose, onSaved }: Props) {
           />
         </label>
 
+        <label className="auto-choice"><input type="checkbox" disabled={busy} checked={automatic}
+          onChange={event => setAutomatic(event.target.checked)} />停止编辑 3 秒后自动同步到此仓库</label>
         <details className="settings-help"><summary>令牌权限与存储</summary>
           <p>为数据仓库授予 Contents 读写权限。令牌仅保存在此浏览器，导图保存在仓库的 maps/ 目录。</p>
         </details>

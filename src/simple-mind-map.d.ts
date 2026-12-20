@@ -14,6 +14,8 @@ declare module 'simple-mind-map' {
   export interface MindMapInstance {
     nodeInnerPrefixList: unknown[]
     render(): void
+    setMode(mode: 'readonly' | 'edit'): void
+    getSvgData(options: { paddingX: number; paddingY: number }): { svgHTML: string }
     getConfig(key: string): unknown
     updateConfig(options: Record<string, unknown>): void
     emit(event: string, ...args: unknown[]): void

@@ -11,8 +11,9 @@ import { loadSettings, repositoryKey } from '../github/storage'
 import { validateTree } from '../mindmap/validateTree'
 
 const IDB_NAME = 'mindmap-byok'
-const IDB_VERSION = 2
+const IDB_VERSION = 3
 const IDB_STORE = 'repositoryMaps'
+const HISTORY = 'versions'
 
 function openIdb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -21,6 +22,10 @@ function openIdb(): Promise<IDBDatabase> {
     req.onerror = () => reject(req.error)
     req.onupgradeneeded = () => {
       const db = req.result
+      const versions = db.createObjectStore(HISTORY, { keyPath: ['repo', 'id', 'revision'] })
+      versions.createIndex('document', ['repo', 'id', 'savedAt'])
+      versions.createIndex('repository', ['repo', 'savedAt'])
+      if (db.objectStoreNames.contains(IDB_STORE)) return
       const store = db.createObjectStore(IDB_STORE, { keyPath: ['repo', 'id'] })
       store.createIndex('repo', 'repo')
       if (!db.objectStoreNames.contains('maps')) return
@@ -51,7 +56,7 @@ async function transaction<T>(mode: IDBTransactionMode, start: (store: IDBObject
   const db = await openIdb()
   try {
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, mode)
+      const tx = db.transaction([IDB_STORE, HISTORY], mode)
       tx.onabort = () => reject(tx.error ?? new Error('导图已在其他页面更新，请先导出当前内容再重新打开。'))
       const result = start(tx.objectStore(IDB_STORE))
       tx.oncomplete = () => resolve(result())
@@ -76,6 +81,35 @@ export function loadLocal(repo: string, id: string): Promise<LocalMapRecord | un
   })
 }
 
+export type Version = MapDocument & { repo: string; revision: string; savedAt: number; removed: boolean }
+
+function archive(store: IDBObjectStore, record: LocalMapRecord, removed = false) {
+  const versions = store.transaction.objectStore(HISTORY)
+  const { repo, id, revision } = record
+  versions.put({ ...toDocument(record), repo, revision, savedAt: Date.now(), removed })
+  const range = IDBKeyRange.bound([repo, id, 0], [repo, id, Infinity])
+  const keys = versions.index('document').getAllKeys(range)
+  keys.onsuccess = () => {
+    for (const key of keys.result.slice(0, -20)) versions.delete(key)
+  }
+}
+
+export function loadVersions(repo: string, id?: string) {
+  return transaction('readonly', store => {
+    const index = store.transaction.objectStore(HISTORY).index(id ? 'document' : 'repository')
+    const prefix = id ? [repo, id] : [repo]
+    const cursor = index.openCursor(IDBKeyRange.bound([...prefix, 0], [...prefix, Infinity]), 'prev')
+    const versions: Version[] = []
+    cursor.onsuccess = () => {
+      const row = cursor.result
+      if (!row || versions.length >= 20) return
+      if (id || row.value.removed) versions.push(row.value)
+      row.continue()
+    }
+    return () => versions
+  })
+}
+
 // Compare the revision inside the same transaction as the write and any conflict copy.
 export function replaceLocal(previous: LocalMapRecord | undefined, next: LocalMapRecord, copy?: LocalMapRecord) {
   const record = { ...next, revision: crypto.randomUUID() }
@@ -85,6 +119,9 @@ export function replaceLocal(previous: LocalMapRecord | undefined, next: LocalMa
       if (request.result?.revision !== previous?.revision) {
         store.transaction.abort()
         return
+      }
+      if (previous && !previous.deleted && !next.deleted && previous.updatedAt !== next.updatedAt) {
+        archive(store, previous)
       }
       if (copy) store.add(copy)
       store.put(record)
@@ -98,7 +135,10 @@ export function removeLocal(record: LocalMapRecord) {
     const key = [record.repo, record.id]
     const request = store.get(key)
     request.onsuccess = () => {
-      if (request.result?.revision === record.revision) store.delete(key)
+      if (request.result?.revision === record.revision) {
+        archive(store, record, true)
+        store.delete(key)
+      }
       else if (request.result) store.transaction.abort()
     }
     return () => undefined

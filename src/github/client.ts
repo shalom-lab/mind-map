@@ -174,10 +174,11 @@ export async function listMaps(
 export async function getFile(
   settings: GithubSettings,
   path: string,
+  ref = DEFAULT_BRANCH,
 ): Promise<{ sha: string; text: string; path: string }> {
   const { owner, name } = requireRepo(settings)
   const bust = `_=${Date.now()}`
-  const apiPath = `/repos/${owner}/${name}/contents/${path}?ref=${encodeURIComponent(DEFAULT_BRANCH)}&${bust}`
+  const apiPath = `/repos/${owner}/${name}/contents/${path}?ref=${encodeURIComponent(ref)}&${bust}`
   const res = await githubFetch(settings, apiPath)
   if (!res.ok) await parseError(res)
   const data = (await res.json()) as GithubFileContent
@@ -189,6 +190,15 @@ export async function getFile(
     text: decodeBase64ToUtf8(data.content),
     path: data.path,
   }
+}
+
+export async function fileHistory(settings: GithubSettings, path: string) {
+  const { owner, name } = requireRepo(settings)
+  const params = new URLSearchParams({ path, sha: DEFAULT_BRANCH, per_page: '20' })
+  const response = await githubFetch(settings, `/repos/${owner}/${name}/commits?${params}`)
+  if (!response.ok) await parseError(response)
+  const rows: { sha: string; commit: { message: string; author: { date: string } } }[] = await response.json()
+  return rows.map(row => ({ sha: row.sha, date: row.commit.author.date, message: row.commit.message.split('\n')[0] }))
 }
 
 export async function putFile(

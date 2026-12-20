@@ -1,16 +1,17 @@
+import { Hand, BoxSelect, Undo2, Redo2, Copy, Scissors, Clipboard, ArrowUp, ArrowDown, Plus, CornerDownRight, Trash2, Paintbrush, Image as ImageIcon, Link, StickyNote, Tags, Smile, Sigma, Braces, GitMerge, SquareDashed, UnfoldVertical, FoldVertical, Scan, FileInput, ListOrdered, ListChecks, Focus, BookOpen, Minus, CornerLeftUp } from 'lucide-react'
+import { usePreference } from '../preferences'
 import { EditableOutline } from './EditableOutline'
 import { ColorField } from './StyleControls'
 import { FrameDialog } from './FrameDialog'
 import { BaseStyles } from './BaseStyles'
-import { LayoutPreview } from './LayoutPreview'
+import { StyleGallery } from './StyleGallery'
 import { TextToolbar } from './TextToolbar'
-import { Eraser, Check, X } from 'lucide-react'
+import { Eraser, X, ChevronDown, NotebookPen, SwatchBook, Network, ListTree, Type, SlidersHorizontal } from 'lucide-react'
 import { NodeField, type NodeFieldKey } from './NodeField'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { MindMapInstance, RenderNode } from 'simple-mind-map'
-import { LAYOUTS } from '../mindmap/layouts'
-import { THEMES } from '../mindmap/themes'
 import { setMarker } from '../mindmap/nodeMarkers'
+import { KnowledgePanel } from './KnowledgePanel'
 import type { LocalMapRecord, MindMapNode } from '../types/map'
 
 const MarkdownBranchDialog = lazy(() => import('./MarkdownBranchDialog'))
@@ -18,6 +19,7 @@ const MarkdownBranchDialog = lazy(() => import('./MarkdownBranchDialog'))
 type Props = {
   maps: LocalMapRecord[]
   mapId: string
+  onFocus: (uid: string) => void
   api: MindMapInstance | null
   layout: string
   theme: string
@@ -26,21 +28,23 @@ type Props = {
   onTheme: (value: string) => void
 }
 
-const icons: Record<string, string> = {
-  拖动: '✋', 框选: '🔲', 撤销: '↩️', 重做: '↪️', 复制: '📄', 剪切: '✂️', 粘贴: '📋',
-  同级节点: '🌿', 子节点: '🌱', 父节点: '🌳', 删除: '🗑️', 格式刷: '🖌️', 图片: '🖼️',
-  超链接: '🔗', 备注: '📝', 标签: '🏷️', 图标: '🙂', 公式: '🧮', 概要: '📑',
-  关联线: '🧵', 外框: '🔳', 节点样式: '✏️', 基础样式: '🎛️', 主题: '🎨', 结构: '🗂️', 大纲: '📜',
-  上移节点: '⬆️', 下移节点: '⬇️', 添加概要: '📑', 删除节点: '🗑️', 仅删除当前节点: '➖',
-  清除节点样式: '🧽', 复制节点: '📄', 剪切节点: '✂️', 粘贴节点: '📋',
-  展开全部: '📂', 收起全部: '📁', 适应画布: '🔍', 添加Markdown: '📥',
-  添加待办: '☑️', 移除待办: '☑️', 子节点编号: '🔢', 取消编号: '🔢', 链接到节点: '🔗',
+const icons: Record<string, typeof Hand> = {
+  拖动: Hand, 框选: BoxSelect, 撤销: Undo2, 重做: Redo2, 复制: Copy, 剪切: Scissors, 粘贴: Clipboard,
+  同级节点: Plus, 子节点: CornerDownRight, 父节点: CornerLeftUp, 删除: Trash2, 格式刷: Paintbrush, 图片: ImageIcon,
+  超链接: Link, 备注: StickyNote, 标签: Tags, 图标: Smile, 公式: Sigma, 概要: Braces, 关联线: GitMerge, 外框: SquareDashed,
+  上移节点: ArrowUp, 下移节点: ArrowDown, 添加概要: Braces, 删除节点: Trash2, 仅删除当前节点: Minus,
+  清除节点样式: Eraser, 复制节点: Copy, 剪切节点: Scissors, 粘贴节点: Clipboard,
+  展开全部: UnfoldVertical, 收起全部: FoldVertical, 适应画布: Scan, 添加Markdown: FileInput,
+  添加待办: ListChecks, 移除待办: ListChecks, 子节点编号: ListOrdered, 取消编号: ListOrdered, 链接到节点: Link,
+  专注分支: Focus, 查看详情: BookOpen,
 }
 function ToolIcon({ label }: { label: string }) {
-  return <span className="ui-emoji" aria-hidden="true">{icons[label]}</span>
+  const Icon = icons[label]
+  return <Icon size={17} strokeWidth={1.75} aria-hidden="true" />
 }
 
-const panels = ['节点样式', '基础样式', '主题', '结构', '大纲'] as const
+const panels = ['节点样式', '基础样式', '主题', '结构', '大纲', '详情'] as const
+const panelIcons = { 节点样式: Type, 基础样式: SlidersHorizontal, 主题: SwatchBook, 结构: Network, 大纲: ListTree, 详情: NotebookPen }
 type Panel = typeof panels[number]
 const nodeCommands = [
   ['同级节点', 'INSERT_NODE'], ['子节点', 'INSERT_CHILD_NODE'], ['父节点', 'INSERT_PARENT_NODE'],
@@ -49,8 +53,10 @@ const nodeCommands = [
   ['清除节点样式', 'REMOVE_CUSTOM_STYLES'],
 ]
 
-export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, maps, mapId }: Props) {
+export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, maps, mapId, onFocus }: Props) {
   const [boxSelect, setBoxSelect] = useState(false)
+  const [extra, setExtra] = useState(false)
+  const [drawerWidth, saveDrawerWidth] = usePreference('drawerWidth', 292)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [, setVersion] = useState(0)
   const selected = !!api?.renderer.activeNodeList.length
@@ -86,6 +92,9 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, m
   useEffect(() => {
     if (!api) return
     const active = () => setVersion(v => v + 1)
+    const openPanel = (name: unknown) => {
+      if (panels.includes(name as Panel)) setPanel(name as Panel)
+    }
     const open = (event: unknown, node: boolean) => {
       if (!(event instanceof MouseEvent)) return
       event.preventDefault()
@@ -102,6 +111,7 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, m
     api.on('clipboard_notice', clipboardNotice)
     api.on('data_change', active)
     api.on('node_active', active)
+    api.on('open_panel', openPanel)
     api.on('node_contextmenu', onNode)
     api.on('contextmenu', onCanvas)
     return () => {
@@ -110,6 +120,7 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, m
       api.off('clipboard_notice', clipboardNotice)
       api.off('data_change', active)
       api.off('node_active', active)
+      api.off('open_panel', openPanel)
       api.off('node_contextmenu', onNode)
       api.off('contextmenu', onCanvas)
     }
@@ -227,13 +238,17 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, m
         void insertImage(e.target.files?.[0]); e.target.value = ''
       }} />
       {action('超链接', () => setField('hyperlink'))}{action('备注', () => setField('note'))}{action('标签', () => setField('tag'))}
-      {action('图标', () => setField('icon'))}{action('公式', () => setField('formula'))}
+      {action('图标', () => setField('icon'))}
+      <button className="btn" aria-expanded={extra} onClick={() => setExtra(!extra)}><ChevronDown size={18} />更多</button>
+      </div>
+      {extra && <div className="tool-group extra-tools" role="group" aria-label="更多工具">
+      {action('公式', () => setField('formula'))}
       {action('概要', () => command('ADD_GENERALIZATION'))}
       {action('关联线', () => { api?.associativeLine.createLineFromActiveNode(); setHint('点击目标节点连接') })}
       <button type="button" className="btn" title="选择分支添加外框，或选中已有外框修改样式"
         disabled={!api || (!api.outerFrame.getActiveOuterFrame() && !api.renderer.activeNodeList.some(n => !n.isRoot && !n.isGeneralization))}
         onClick={() => setFrameDialog(true)}><ToolIcon label="外框" />外框</button>
-      </div>
+      </div>}
     </div>
     <div className="canvas-feedback" role="status">{hint || ((api?.renderer.activeNodeList.length ?? 0) > 1 ? `已选中 ${api?.renderer.activeNodeList.length} 个节点` : '')}</div>
     {api && <TextToolbar api={api} />}
@@ -246,24 +261,30 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, m
     </Suspense>}
     {frameDialog && api && <FrameDialog api={api} onClose={() => setFrameDialog(false)} />}
     {field && api && <NodeField field={field} api={api} maps={maps} mapId={mapId} onClose={() => setField(null)} />}
-    <nav className="map-rail" aria-label="编辑面板">{panels.map(p =>
-      <button key={p} aria-expanded={panel === p} aria-controls={panel === p ? "editor-drawer" : undefined} aria-pressed={panel === p} onClick={() => setPanel(panel === p ? null : p)}><ToolIcon label={p} />{p}</button>)}</nav>
-    {panel && <aside className="map-panel" id="editor-drawer" aria-label={panel}><header><strong>{panel}</strong>
+    <nav className="map-rail" aria-label="编辑面板">{panels.map(p => {
+      const Icon = panelIcons[p]
+      return <button key={p} aria-expanded={panel === p} aria-controls={panel === p ? 'editor-drawer' : undefined}
+        aria-pressed={panel === p} onClick={() => setPanel(panel === p ? null : p)}><Icon size={17} />{p}</button>
+    })}</nav>
+    {panel && <aside className="map-panel" id="editor-drawer" aria-label={panel}
+      style={{ '--drawer-width': drawerWidth + 'px' } as React.CSSProperties}>
+      <div className="drawer-resizer" role="separator" aria-label="调整面板宽度" aria-orientation="vertical"
+        onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
+        onPointerMove={event => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+          const edge = event.currentTarget.parentElement!.getBoundingClientRect().right
+          saveDrawerWidth(Math.min(510, Math.max(260, Math.round(edge - event.clientX))))
+        }} />
+      <header><strong>{panel}</strong>
       <button aria-label="关闭面板" onClick={() => setPanel(null)}><X size={16} /></button></header>
       <div className="drawer-body" key={panel}>
-      {panel === '结构' && <div className="layout-options">{LAYOUTS.map(l => <button key={l.value} aria-pressed={layout === l.value} onClick={() => onLayout(l.value)}><LayoutPreview id={l.value} />{l.label}</button>)}</div>}
-      {panel === '主题' && [false, true].map(dark => <section className="theme-section" key={String(dark)}>
-        <h3>{dark ? '深色' : '浅色'}</h3><div className="theme-grid">
-          {THEMES.filter(t => !!t.dark === dark).map(t => <button className="theme-card" key={t.value}
-            aria-pressed={theme === t.value} onClick={() => onTheme(t.value)}>
-            <svg viewBox="0 0 100 44" aria-hidden="true" style={{ backgroundColor: t.colors.background, ...t.previewBackground }}>
-              <path d="M32 22 H49 V12 H70 M49 22 V32 H70" fill="none" stroke={t.colors.line} strokeWidth="2" />
-              <rect x="13" y="16" width="25" height="12" rx="4" fill={t.colors.root} stroke={t.colors.line} />
-              {[7,27].map(y => <rect key={y} x="65" y={y} width="22" height="10" rx="3" fill={t.colors.branch} stroke={t.colors.line} />)}
-            </svg>
-            <span>{t.label}{theme === t.value && <Check size={13} aria-hidden />}</span>
-          </button>)}
-        </div></section>)}
+      {panel === '详情' && api && <KnowledgePanel api={api} maps={maps} mapId={mapId} uid={activeUid}
+        edit={() => {
+          if (!activeNode) api.renderer.root?.active()
+          setField('note')
+        }} />}
+      {(panel === '主题' || panel === '结构') && <StyleGallery kind={panel} theme={theme} layout={layout}
+        onLayout={onLayout} onTheme={onTheme} />}
       {panel === '大纲' && outline && api && <ul ref={outlineRef} className="editable-outline">
         <EditableOutline node={outline} api={api} activeUid={activeUid} />
       </ul>}
@@ -287,10 +308,14 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, m
       </div>
     </aside>}
     {menu && <div className="map-menu" ref={menuRef} aria-label="画布操作菜单" style={{
-      left: Math.max(0, Math.min(menu.x, window.innerWidth - 184)),
-      top: Math.max(0, Math.min(menu.y, window.innerHeight - Math.min(menu.node ? 456 : 92, window.innerHeight) - 5)),
+      left: Math.max(0, Math.min(menu.x, window.innerWidth - 192)),
+      top: Math.max(0, Math.min(menu.y, window.innerHeight - Math.min(menu.node ? 540 : 92, window.innerHeight) - 5)),
     }}>
       {menu.node && <>
+        {activeNode && !activeNode.isRoot && !activeNode.isGeneralization &&
+          action('专注分支', () => onFocus(String(activeUid)))}
+        {action('查看详情', () => setPanel('详情'))}
+        <hr />
         {nodeCommands.slice(0, 3).map(([label, cmd]) => action(label, () => command(cmd)))}
         {markdownButton(false)}
         {activeNode && api && !activeNode.isGeneralization && <>

@@ -1,6 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { ImportDialog } from './components/ImportDialog'
 import { SettingsModal } from './components/SettingsModal'
+import { TemplateDialog } from './components/TemplateDialog'
+import { VersionDialog } from './components/VersionDialog'
+import { readPreference, writePreference } from './preferences'
 import { attachLocalDrafts, loadLocal } from './draft/storage'
 import { createLocalMap, deleteMap, listVisibleMaps, publishMap, refreshMaps, renameMap, saveMapLocal } from './draft/sync'
 import { loadSettings, repositoryKey } from './github/storage'
@@ -23,6 +26,8 @@ export default function App() {
 function Workspace({ settings, onSettings }: { settings: GithubSettings; onSettings: () => void }) {
   const repo = repositoryKey(settings)
   const [importOpen, setImportOpen] = useState(false)
+  const [templates, setTemplates] = useState(false)
+  const [deleted, setDeleted] = useState(false)
   const [maps, setMaps] = useState<LocalMapRecord[]>([])
   const [active, setActive] = useState<LocalMapRecord | null>(null)
   const editing = useRef<LocalMapRecord | null>(null)
@@ -63,6 +68,9 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
   }, [settings, repo, notify, reloadLocal, report])
 
   function open(record: LocalMapRecord, uid?: string) {
+    const recentKey = 'recent:' + repo
+    const recent = readPreference<string[]>(recentKey, [])
+    writePreference(recentKey, [record.id, ...recent.filter(id => id !== record.id)].slice(0, 30))
     editing.current = record
     setTargetUid(uid)
     setActive(record)
@@ -137,7 +145,7 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
     setActive(record)
   }, [])
 
-  async function handleSave() {
+  async function handleSave(automatic = false) {
     const local = editing.current
     if (!local) return false
     setSaving(true)
@@ -145,7 +153,7 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
       const record = await publishMap(local, settings)
       editing.current = record
       setActive(record)
-      notify(repo ? '已同步到数据仓' : '已保存到本机')
+      if (!automatic) notify(repo ? '已同步到数据仓' : '已保存到本机')
       return !!repo
     } catch (error) {
       notify('已保留本机草稿。' + friendlyGithubError(error), 'error')
@@ -158,12 +166,17 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
   if (!bootDone) return <div className="boot">正在加载本机导图…</div>
 
   const newMap = () => void createLocalMap(repo).then(record => open(record)).catch(report)
+  async function restore(doc: MapDocument) {
+    const copy = await createLocalMap(repo, doc.title + '（恢复副本）', doc.mindMap)
+    setDeleted(false)
+    open(copy)
+  }
   const common = { settings, onOpenSettings: onSettings, onNew: newMap, onImport: () => setImportOpen(true) }
   return <>
     {active ? (
       <Suspense fallback={<div className="boot">正在打开导图…</div>}>
         <EditorPage {...common} key={active.id} record={active} maps={maps} targetUid={targetUid}
-          busy={saving} onSave={handleSave} onLocalDraft={saveDraft}
+          busy={saving} onSave={handleSave} onLocalDraft={saveDraft} onRestore={restore}
           onBack={() => {
             const latest = editing.current
             if (latest) {
@@ -178,9 +191,15 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
       </Suspense>
     ) : (
       <HomePage {...common} maps={maps} busy={syncing}
+        onTemplates={() => setTemplates(true)} onDeleted={() => setDeleted(true)}
         onOpen={(id, uid) => void handleOpen(id, uid).catch(report)}
         onRename={handleRename} onDelete={handleDelete} onRefresh={() => void sync()} />
     )}
+    {templates && <TemplateDialog close={() => setTemplates(false)} create={async (name, data) => {
+      open(await createLocalMap(repo, name, data))
+      setTemplates(false)
+    }} />}
+    {deleted && <VersionDialog settings={settings} onClose={() => setDeleted(false)} restore={restore} />}
     {importOpen && <ImportDialog onClose={() => setImportOpen(false)} onImport={async (title, data) => {
       open(await createLocalMap(repo, title, data))
     }} />}

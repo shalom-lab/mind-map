@@ -1,5 +1,7 @@
-import { memo } from 'react'
-import type { MindMapNode } from '../types/map'
+import { memo, useEffect, useState } from 'react'
+import type { LocalMapRecord, MindMapNode } from '../types/map'
+import { mapKey } from '../mindmap/reading'
+import { readPreference } from '../preferences'
 
 function caption(node: MindMapNode) {
   const text = node.data?.text || ''
@@ -9,7 +11,20 @@ function caption(node: MindMapNode) {
   return template.content.textContent?.trim() || '空白节点'
 }
 
-export const MapPreview = memo(function MapPreview({ root }: { root: MindMapNode }) {
+export const MapPreview = memo(function MapPreview({ root, record }: { root: MindMapNode; record: LocalMapRecord }) {
+  const key = mapKey(record)
+  const [image, setImage] = useState('')
+  useEffect(() => {
+    const load = () => {
+      const preview = readPreference<{ stamp?: string; image?: string }>('preview:' + key, {})
+      setImage(preview.stamp === record.updatedAt ? preview.image || '' : '')
+    }
+    const refresh = (event: Event) => { if ((event as CustomEvent).detail === key) load() }
+    load()
+    window.addEventListener('map-preview', refresh)
+    return () => window.removeEventListener('map-preview', refresh)
+  }, [key, record.updatedAt])
+  if (image) return <img className="saved-preview" alt="" src={image} />
   const children = root.children ?? []
   const name = caption(root)
   return <span className="card-preview">

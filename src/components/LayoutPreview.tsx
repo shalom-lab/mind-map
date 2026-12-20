@@ -1,32 +1,54 @@
-import { LAYOUTS } from '../mindmap/layouts'
+import type { LayoutValue } from '../mindmap/layouts'
+import type { ThemeOption } from '../mindmap/themes'
 
 type Point = [number, number]
-type Branch = [number, Point]
-function diagram(id: string): Point[] {
-  if (id.startsWith('verticalTimeline')) {
-    const x = id.endsWith('2') ? 76 : 24
-    return [[50,8],[50,24],[x,24],[50,40],[id.endsWith('3') ? 76 : x,40]]
+type Diagram = { root: Point; branches: Point[]; lines: string }
+
+function diagram(id: LayoutValue): Diagram {
+  if (id === 'mindMap') return {
+    root: [60, 33], branches: [[19, 16], [19, 50], [101, 16], [101, 50]],
+    lines: 'M60 33 C36 33 48 16 19 16 M60 33 C36 33 48 50 19 50 M60 33 C84 33 72 16 101 16 M60 33 C84 33 72 50 101 50',
   }
-  if (id.startsWith('timeline')) return [[10,26],[37,26],[37,10],[68,26],[68,id.endsWith('2') ? 42 : 10]]
-  if (id.startsWith('fishbone')) return [[12,32],[40,32],[27,13],[70,32],[58,id.endsWith('2') ? 45 : 13]]
-  if (id === 'organizationStructure') return [[50,9],[24,27],[24,43],[74,27],[74,43]]
-  if (id === 'catalogOrganization') return [[28,9],[43,25],[61,25],[43,41],[61,41]]
-  if (id === 'mindMap') return [[50,26],[22,15],[8,8],[77,35],[92,43]]
-  const flip = id === 'logicalStructureLeft'
-  return [[18,26],[49,14],[79,8],[49,38],[79,44]].map(([x,y]) => [flip ? 100-x : x,y])
+  if (id === 'organizationStructure') return {
+    root: [60, 14], branches: [[20, 50], [60, 50], [100, 50]],
+    lines: 'M60 14V50 M20 50V36Q20 32 24 32H96Q100 32 100 36V50',
+  }
+  if (id === 'catalogOrganization') return {
+    root: [35, 12], branches: [[58, 32], [58, 52], [91, 32], [91, 52]],
+    lines: 'M35 12V48Q35 52 39 52H91 M35 32H91',
+  }
+  if (id.startsWith('vertical')) {
+    const first = id.endsWith('3') ? 84 : 36
+    const last = id === 'verticalTimeline' ? 84 : first
+    return { root: [60, 10], branches: [[first, 30], [last, 51]],
+      lines: `M60 10V57 M60 30H${first} M60 51H${last}` }
+  }
+  if (id.startsWith('timeline')) {
+    const y = id === 'timeline' ? 50 : 14
+    return { root: [19, 31], branches: [[54, 50], [92, y]],
+      lines: `M19 31H108 M54 31V50 M92 31V${y}` }
+  }
+  if (/fishbone/i.test(id)) return {
+    root: [20, 33], branches: [[44, 13], [83, 13], [id.endsWith('2') ? 58 : 44, 53], [83, 53]],
+    lines: `M20 33H111 M44 13L57 33L${id.endsWith('2') ? 58 : 44} 53 M83 13L96 33L83 53`,
+  }
+  return { root: [23, 33], branches: [[88, 13], [88, 33], [88, 53]],
+    lines: 'M23 33H88 M55 33V19Q55 13 61 13H88 M55 33V47Q55 53 61 53H88' }
 }
 
-export function LayoutPreview({ id }: { id: typeof LAYOUTS[number]['value'] }) {
-  const points = diagram(id)
-  const parents = /timeline|fishbone/i.test(id) ? [0,1,1,3] : [0,1,0,3]
-  const branches: Branch[] = points.slice(1).map((point,i) => [parents[i]!,point])
-  return <svg viewBox="0 0 100 52" width="100%" height="46" aria-hidden="true">
-    {branches.map(([parent,[x,y]],i) => {
-      const [px,py] = points[parent]!
-      const d = /fishbone/i.test(id) ? `M${px} ${py} L${x} ${y}` : `M${px} ${py} H${(px+x)/2} V${y} H${x}`
-      return <path key={i} d={d} fill="none" stroke="currentColor" strokeWidth="1.4" />
-    })}
-    {points.map(([x,y],i) => <rect key={i} x={x-6} y={y-3} width={12} height={6} rx={1.5}
-      stroke="currentColor" fill={i ? 'var(--bg-elevated)' : 'currentColor'} />)}
+export function LayoutPreview({ id, theme }: { id: LayoutValue; theme?: ThemeOption }) {
+  const { root, branches, lines } = diagram(id)
+  const mirror = id === 'logicalStructureLeft' || id.startsWith('rightFishbone')
+  const colors = theme?.colors ?? { root: '#6658d8', line: '#9c99cf', branch: '#e9e8fc', background: 'var(--bg-soft)' }
+  return <svg viewBox="0 0 120 66" aria-hidden="true" style={{ backgroundColor: colors.background, ...theme?.previewBackground }}>
+    <g transform={mirror ? 'translate(120 0) scale(-1 1)' : undefined}>
+      <path d={lines} fill="none" stroke={colors.line} strokeWidth="1.7" strokeLinecap="round" />
+      {branches.map(([x, y]) => <g key={x + '-' + y}>
+        <rect x={x-11} y={y-5} width="22" height="10" rx="3" stroke={colors.line} fill={colors.branch} />
+        <path d={`M${x-6} ${y}h12`} stroke={colors.line} strokeWidth="1.5" strokeLinecap="round"/>
+      </g>)}
+      <rect x={root[0]-15} y={root[1]-7} width="30" height="14" rx="4" fill={colors.root} />
+      <path d={`M${root[0]-8} ${root[1]}h16`} stroke="white" strokeWidth="2" strokeLinecap="round" opacity=".84" />
+    </g>
   </svg>
 }

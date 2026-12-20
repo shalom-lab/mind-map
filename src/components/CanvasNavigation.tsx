@@ -80,7 +80,7 @@ function Miniature({ api }: { api: MindMapInstance }) {
   </div>
 }
 
-export function CanvasNavigation({ api }: { api: MindMapInstance }) {
+export function CanvasNavigation({ api, reading }: { api: MindMapInstance; reading: boolean }) {
   const [scale, setScale] = useState(api.view.scale)
   const [mini,setMini] = useState(false)
   const [find,setFind] = useState(false)
@@ -107,9 +107,9 @@ export function CanvasNavigation({ api }: { api: MindMapInstance }) {
       <label>查找<input autoFocus value={query} onChange={e => { setQuery(e.target.value); setSearched(''); api.search.endSearch() }} /></label>
       <button className="btn" disabled={!query}>查找下一个</button>
       <output>{searched && (info.total ? `${info.currentIndex+1} / ${info.total}` : '没有匹配节点')}</output>
-      <label>替换为<input value={replacement} onChange={e => setReplacement(e.target.value)} /></label>
+      {!reading && <><label>替换为<input value={replacement} onChange={e => setReplacement(e.target.value)} /></label>
       <button type="button" className="btn" disabled={!searched || !info.total} onClick={() => api.search.replace(replacement,true)}>替换</button>
-      <button type="button" className="btn" disabled={!searched || !info.total} onClick={() => api.search.replaceAll(replacement)}>全部替换</button>
+      <button type="button" className="btn" disabled={!searched || !info.total} onClick={() => api.search.replaceAll(replacement)}>全部替换</button></>}
     </form>}
     <button onClick={() => api.view.narrow()} aria-label="缩小"><Minus /></button><output>{Math.round(scale*100)}%</output>
     <button onClick={() => api.view.enlarge()} aria-label="放大"><Plus /></button>

@@ -1,4 +1,11 @@
 import { withoutCustomBackground } from '../mindmap/themes'
+import { BookOpen, History, Search, ChevronRight, Pencil } from 'lucide-react'
+import { mapKey, initialScene, rememberPosition, rememberPreview, findPath, mergeBranch } from '../mindmap/reading'
+import { usePreference } from '../preferences'
+import { VersionDialog } from '../components/VersionDialog'
+import { CommandDialog } from '../components/CommandDialog'
+import { KnowledgePanel } from '../components/KnowledgePanel'
+import { titleFromNode } from '../types/map'
 import { CanvasNavigation } from '../components/CanvasNavigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MindMapInstance } from 'simple-mind-map'
@@ -18,7 +25,8 @@ interface Props {
   onBack: () => void
   maps: LocalMapRecord[]
   targetUid?: string
-  onSave: () => Promise<boolean>
+  onSave: (automatic?: boolean) => Promise<boolean>
+  onRestore: (doc: MapDocument) => Promise<void>
   onOpenSettings: () => void
   onLocalDraft: (doc: MapDocument, dirty: boolean) => Promise<void>
 }
@@ -43,11 +51,25 @@ export function EditorPage({
   onImport,
   onBack,
   onSave,
+  onRestore,
   onOpenSettings,
   onLocalDraft,
 }: Props) {
   const apiRef = useRef<MindMapInstance | null>(null)
   const [canvasApi, setCanvasApi] = useState<MindMapInstance | null>(null)
+  const [scene, setScene] = useState(() => initialScene(record))
+  const [focus, setFocus] = useState('')
+  const [reading, setReading] = useState(false)
+  const [selectedUid, setSelectedUid] = useState('')
+  const [details, setDetails] = useState(false)
+  const [versions, setVersions] = useState(false)
+  const [commands, setCommands] = useState(false)
+  const [autoSync, setAutoSync] = usePreference('auto-sync:' + record.repo, false)
+  const fullScene = useRef(scene)
+  const opened = useRef(false)
+  const attempted = useRef('')
+  const positionKey = mapKey(record)
+  const lastStamp = useRef(record.updatedAt)
   const [title, setTitle] = useState(record.title)
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState(record.title)
@@ -65,6 +87,14 @@ export function EditorPage({
   const [transparent, setTransparent] = useState(false)
   const [exportError, setExportError] = useState('')
   const configured = isConfigured(settings)
+  useEffect(() => {
+    const changed = (event: Event) => {
+      const detail = (event as CustomEvent).detail
+      if (detail.repo === record.repo) setAutoSync(detail.enabled)
+    }
+    window.addEventListener('map-auto-sync', changed)
+    return () => window.removeEventListener('map-auto-sync', changed)
+  }, [record.repo, setAutoSync])
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const titleRef = useRef(record.title)
   const initialDirty = useRef(record.dirty)
@@ -93,18 +123,20 @@ export function EditorPage({
   const currentDoc = useCallback((): MapDocument | null => {
     const api = apiRef.current
     if (!api) return null
+    const data = readFullData(api)
     return {
       version: 1,
       id: record.id,
       title: titleRef.current.trim() || '未命名导图',
       updatedAt: new Date().toISOString(),
-      mindMap: readFullData(api),
+      mindMap: focus ? mergeBranch(fullScene.current, focus, data) : data,
     }
-  }, [record.id])
+  }, [record.id, focus])
 
   const flushDraft = useCallback(() => {
     if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
     draftTimerRef.current = null
+    if (reading && !pending) return pendingWrite.current
     const doc = currentDoc()
     if (!doc) return pendingWrite.current
     const revision = changes.current
@@ -112,6 +144,7 @@ export function EditorPage({
       const key = contentKey(doc)
       if (localKey.current !== key) {
         await onLocalDraft(doc, remoteKey.current !== key)
+        lastStamp.current = doc.updatedAt
         localKey.current = key
       }
       if (revision === changes.current) {
@@ -119,7 +152,7 @@ export function EditorPage({
         setDraftError('')
       }
     })
-  }, [currentDoc, enqueue, onLocalDraft])
+  }, [currentDoc, enqueue, onLocalDraft, reading, pending])
 
   const showDraftError = useCallback((error: unknown) => {
     setDraftError(error instanceof Error && error.message.includes('其他页面')
@@ -146,12 +179,13 @@ export function EditorPage({
   const handleReady = useCallback((api: MindMapInstance) => {
     apiRef.current = api
     const doc = currentDoc()
-    if (doc) {
+    if (doc && !opened.current) {
       localKey.current = contentKey(doc)
       remoteKey.current = initialDirty.current ? null : localKey.current
     }
     setCanvasApi(api)
-    if (targetUid) {
+    api.setMode(reading ? 'readonly' : 'edit')
+    if (!opened.current && targetUid) {
       const locate = () => {
         api.off('node_tree_render_end', locate)
         api.execCommand('GO_TARGET_NODE', targetUid)
@@ -159,7 +193,8 @@ export function EditorPage({
       if (api.renderer.root) locate()
       else api.on('node_tree_render_end', locate)
     }
-  }, [currentDoc, targetUid])
+    opened.current = true
+  }, [currentDoc, targetUid, reading])
 
   const commitTitle = () => {
     const next = titleDraft.trim() || '未命名导图'
@@ -187,7 +222,7 @@ export function EditorPage({
     scheduleDraft()
   }
 
-  const handleSave = async () => {
+  const handleSave = async (automatic = false) => {
     try {
       await flushDraft()
     } catch (error) {
@@ -195,14 +230,94 @@ export function EditorPage({
       return
     }
     await enqueue(async () => {
-      const synced = await onSave()
+      const synced = await onSave(automatic)
       if (synced) remoteKey.current = localKey.current
     }).catch(() => { /* The workspace reports remote errors and retains the local draft. */ })
   }
 
+  useEffect(() => {
+    if (!configured || !autoSync || busy || pending || draftError || !record.dirty ||
+      !changes.current || attempted.current === record.revision) return
+    const timer = window.setTimeout(() => {
+      attempted.current = record.revision
+      void handleSave(true)
+    }, 3000)
+    return () => window.clearTimeout(timer)
+  }, [configured, autoSync, busy, pending, draftError, record.revision, record.dirty])
+
+  const focusPath = focus ? findPath(fullScene.current.root, focus) : []
+  async function changeFocus(uid: string) {
+    if (!canvasApi || uid === focus) return
+    try { await flushDraft() } catch (error) { showDraftError(error); return }
+    const full = currentDoc()!.mindMap
+    if (uid === full.root.data.uid) uid = ''
+    const branch = uid ? findPath(full.root, uid).at(-1) : null
+    if (uid && !branch) return
+    if (!focus) rememberPosition(canvasApi, positionKey)
+    fullScene.current = full
+    const next = branch ? { ...full, root: structuredClone(branch), view: null } : full
+    if (branch) next.root.data.expand = true
+    setScene(next)
+    setSelectedUid('')
+    setDetails(false)
+    setFocus(uid)
+    setCanvasApi(null)
+  }
+
+  function toggleReading() {
+    if (!canvasApi) return
+    if (!reading) {
+      canvasApi.painter.onEndPainter()
+      canvasApi.updateConfig({ useLeftKeySelectionRightKeyDrag: false })
+    }
+    canvasApi.setMode(reading ? 'edit' : 'readonly')
+    setReading(!reading)
+    setDetails(false)
+  }
+
+  useEffect(() => {
+    if (!canvasApi) return
+    const choose = (target: unknown, mouse: unknown) => {
+      const node = target as import('simple-mind-map').RenderNode
+      const uid = String(node.getData('uid') || '')
+      setSelectedUid(uid)
+      if (reading && mouse instanceof MouseEvent && mouse.detail === 2) void changeFocus(uid)
+    }
+    const keys = (event: KeyboardEvent) => {
+      if (document.querySelector('dialog[open], .modal-backdrop') || event.isComposing) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        event.stopPropagation()
+        setCommands(true)
+      }
+    }
+    const persist = () => { if (!focus) rememberPosition(canvasApi, positionKey) }
+    let timer: number
+    const moved = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(persist, 500)
+    }
+    canvasApi.on('node_click', choose)
+    canvasApi.on('view_data_change', moved)
+    window.addEventListener('keydown', keys, true)
+    window.addEventListener('pagehide', persist)
+    return () => {
+      window.clearTimeout(timer)
+      canvasApi.off('node_click', choose)
+      canvasApi.off('view_data_change', moved)
+      window.removeEventListener('keydown', keys, true)
+      window.removeEventListener('pagehide', persist)
+    }
+  }, [canvasApi, reading, focus, positionKey, title])
+
   const leaveEditor = async (next: () => void) => {
     try { await flushDraft() }
     catch (error) { showDraftError(error); return }
+    if (canvasApi && !focus) rememberPosition(canvasApi, positionKey)
+    if (canvasApi && !focus && next === onBack) rememberPreview(canvasApi, positionKey, lastStamp.current)
+    if (configured && autoSync && changes.current && !draftError && (next === onBack || next === onNew || next === onImport)) {
+      await handleSave(true)
+    }
     next()
   }
 
@@ -225,12 +340,17 @@ export function EditorPage({
   }
 
   return (
-    <div className="editor">
+    <div className={reading ? 'editor reading' : 'editor'}>
       <header className="editor-header">
         <div className="editor-left">
           <button type="button" className="btn ghost" onClick={() => void leaveEditor(onBack)}>
             ← 返回
           </button>
+          {focus && <nav className="focus-trail" aria-label="分支路径">
+            {focusPath.map((item, index) => <button key={index} onClick={() => void changeFocus(index ? String(item.data.uid) : '')}>
+              {index > 0 && <ChevronRight size={12} />}{titleFromNode(item)}
+            </button>)}
+          </nav>}
           {editingTitle ? (
             <input
               ref={titleInputRef}
@@ -253,6 +373,8 @@ export function EditorPage({
             <button
               type="button"
               className="title-btn"
+              hidden={!!focus}
+              disabled={reading}
               onClick={() => {
                 setTitleDraft(title)
                 setEditingTitle(true)
@@ -266,17 +388,25 @@ export function EditorPage({
             : pending ? <span className="badge">保存草稿中…</span>
             : !configured ? <span className="badge">已存本机</span>
             : record.dirty || !record.sha ? <span className="badge warn">已存本机 · 待同步</span>
-            : <span className="badge ok">已同步</span>}
+            : <span className="badge ok">{autoSync ? '自动同步已开启' : '已同步'}</span>}
         </div>
 
         <div className="editor-actions">
+          <button className="btn command-open" aria-label="命令面板" title="命令面板  Ctrl + K" onClick={() => setCommands(true)}><Search size={15} /></button>
+          <button className="btn" onClick={toggleReading} disabled={!canvasApi}>
+            {reading ? <><Pencil size={14} />编辑</> : <><BookOpen size={14} />阅读</>}
+          </button>
+          {reading && <button className="btn" onClick={() => setDetails(!details)}>详情</button>}
+          {!reading && <>
+          <button className="btn" title="历史版本" aria-label="历史版本" disabled={busy}
+            onClick={() => void leaveEditor(() => setVersions(true))}><History size={15} /></button>
           <button type="button" className="btn" disabled={busy} onClick={() => void leaveEditor(onNew)}>新建</button>
           <button type="button" className="btn" disabled={busy} onClick={() => void leaveEditor(onImport)}>导入</button>
           <button type="button" className="btn" onClick={() => {
             setFilename(title.trim() || '思维导图')
             setExportError('')
             setExportOpen(true)
-          }}>导出…</button>
+          }}>{focus ? '导出分支' : '导出…'}</button>
 
           <button type="button" className="btn" disabled={busy} onClick={() => void leaveEditor(onOpenSettings)}>
             <span className="ui-emoji" aria-hidden="true">⚙️</span>设置
@@ -289,6 +419,7 @@ export function EditorPage({
           >
             {busy ? '保存中…' : configured ? '保存' : '保存到本地'}
           </button>
+          </>}
         </div>
       </header>
 
@@ -297,14 +428,26 @@ export function EditorPage({
       </div>}
 
       <div className="canvas">
-        <EditorTools maps={maps} mapId={record.id} onChange={scheduleDraft} api={canvasApi} layout={layout} theme={theme} onLayout={handleLayout} onTheme={handleTheme} />
+        {!reading && <EditorTools maps={maps} mapId={record.id} onChange={scheduleDraft} api={canvasApi} layout={layout} theme={theme}
+          onFocus={uid => void changeFocus(uid)} onLayout={handleLayout} onTheme={handleTheme} />}
+        {reading && details && canvasApi && <aside className="map-panel reading-panel">
+          <header><strong>详情</strong><button onClick={() => setDetails(false)}>×</button></header>
+          <div className="drawer-body"><KnowledgePanel api={canvasApi} maps={maps} mapId={record.id} uid={selectedUid} jump={setSelectedUid} /></div>
+        </aside>}
         <MindMapCanvas
+          key={focus}
           sceneKey={record.id}
-          data={record.mindMap}
+          data={scene}
           onReady={handleReady}
-          onChange={scheduleDraft}
+          onChange={reading ? () => {} : scheduleDraft}
         />
       </div>
+
+      {versions && <VersionDialog record={record} settings={settings} onClose={() => setVersions(false)} restore={onRestore} />}
+      {commands && canvasApi && <CommandDialog api={canvasApi} close={() => setCommands(false)}
+        reading={reading} toggleReading={toggleReading} focus={uid => void changeFocus(uid)}
+        configured={configured} autoSync={autoSync} toggleSync={() => setAutoSync(!autoSync)}
+        history={() => void leaveEditor(() => setVersions(true))} />}
 
       {exportOpen && (
         <div className="modal-backdrop">
@@ -340,7 +483,7 @@ export function EditorPage({
         </div>
       )}
 
-      {canvasApi && <CanvasNavigation api={canvasApi} />}
+      {canvasApi && <CanvasNavigation api={canvasApi} reading={reading} />}
     </div>
   )
 }

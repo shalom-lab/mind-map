@@ -40,9 +40,10 @@ export function NoteCard({ note, canvas, scale, onEnter, onLeave, onClose }: Pro
     // On phones the drawer floats over the canvas instead of reducing its width.
     const drawer = canvas.parentElement?.querySelector('.map-panel')?.getBoundingClientRect()
     const left = Math.max(0, bounds.left) + 10
-    const right = Math.min(window.innerWidth, bounds.right, drawer?.left ?? Infinity) - 10
+    const bottomDrawer = drawer && drawer.left <= bounds.left + 5
+    const right = Math.min(window.innerWidth, bounds.right, !bottomDrawer && drawer ? drawer.left : Infinity) - 10
     const top = Math.max(0, bounds.top) + 10
-    const bottom = Math.min(window.innerHeight, bounds.bottom) - 10
+    const bottom = Math.min(window.innerHeight, bounds.bottom, bottomDrawer ? drawer.top : Infinity) - 10
     const size = note.node.getNodeIconSize('noteIcon') * scale
     const center = note.left + size / 2
     const above = note.bottom - size - top - 9

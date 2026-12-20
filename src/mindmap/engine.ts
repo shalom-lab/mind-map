@@ -1,5 +1,6 @@
 import { emojiIconList } from './nodeEmoji'
 import { NodeMarkers } from './nodeMarkers'
+import { curated } from './themes'
 import MiniMap from 'simple-mind-map/src/plugins/MiniMap.js'
 import Search from 'simple-mind-map/src/plugins/Search.js'
 import Demonstrate from 'simple-mind-map/src/plugins/Demonstrate.js'
@@ -33,6 +34,7 @@ let pluginsReady = false
 export function ensurePlugins(): void {
   if (pluginsReady) return
   Themes.init(MindMap)
+  for (const theme of curated) MindMap.defineTheme(theme.value, theme.config)
   const register = MindMap.usePlugin.bind(MindMap)
   MindMap.extendNodeDataNoStylePropList(['taskDone', 'numberChildren'])
   register(NodeMarkers)

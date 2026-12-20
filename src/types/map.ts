@@ -115,7 +115,7 @@ export function idFromPath(path: string | undefined | null): string | null {
 export function contentKey(doc: Pick<MapDocument,'title' | 'mindMap'>): string {
   const { root, layout, theme } = doc.mindMap
   return JSON.stringify([doc.title, root, layout, theme], (key, value) => {
-    if (key === 'isActive' || key === 'smmVersion') return undefined
+    if (key === 'isActive' || key === 'smmVersion' || key === 'expand') return undefined
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value
     return Object.fromEntries(Object.keys(value).sort().map(k => [k,value[k]]))
   })

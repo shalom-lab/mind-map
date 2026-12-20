@@ -3,7 +3,9 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 
 // Keep the source in data.note. Only the rendered copy is converted to DOM.
-export const NoteMarkdown = memo(function NoteMarkdown({ source }: { source: string }) {
+export const NoteMarkdown = memo(function NoteMarkdown({ source, onReference }: {
+  source: string; onReference?: (name: string) => void
+}) {
   const host = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const element = host.current!
@@ -33,10 +35,31 @@ export const NoteMarkdown = memo(function NoteMarkdown({ source }: { source: str
         if (input.type !== 'checkbox') input.remove()
         else input.disabled = true
       }
+      if (onReference && source.includes('[[')) {
+        const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT)
+        const texts: Text[] = []
+        while (walker.nextNode()) {
+          const node = walker.currentNode as Text
+          if (!node.parentElement?.closest('pre, code, a') && node.data.includes('[[')) texts.push(node)
+        }
+        for (const node of texts) {
+          const parts = node.data.split(/(\[\[[^\]\n]+\]\])/g)
+          node.replaceWith(...parts.map((part, index) => {
+            if (index % 2 === 0) return part
+            const button = document.createElement('button')
+            button.type = 'button'
+            button.className = 'wiki-link'
+            const name = part.slice(2, -2).trim()
+            button.textContent = name
+            button.onclick = () => onReference(name)
+            return button
+          }))
+        }
+      }
       element.replaceChildren(content)
     } catch {
       element.textContent = source
     }
-  }, [source])
+  }, [source, onReference])
   return <div className="note-markdown" ref={host} />
 })

@@ -1,9 +1,10 @@
 import { recordIconUsage } from '../mindmap/iconUsage'
 import { NodeIconPicker } from './NodeIconPicker'
 import { NoteMarkdown } from './NoteMarkdown'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MindMapInstance } from 'simple-mind-map'
 import { catalogNodes } from '../mindmap/catalog'
+import { otherTopics, topicsIn } from '../mindmap/knowledge'
 import type { LocalMapRecord } from '../types/map'
 
 const fields = { note: '备注', tag: '标签', hyperlink: '超链接', formula: '公式', icon: '节点图标' }
@@ -54,6 +55,13 @@ export function NodeField({ api, field, onClose, maps, mapId }: Props) {
   })
   const [error, setError] = useState('')
   const [preview, setPreview] = useState(false)
+  const noteInput = useRef<HTMLTextAreaElement>(null)
+  const [cursor, setCursor] = useState(0)
+  const query = field === 'note' && !preview ? /\[\[([^\]\n]*)$/.exec(value.slice(0, cursor)) : null
+  const candidates = useMemo(() => field === 'note' ? [
+    ...topicsIn(api.renderer.renderTree!, mapId, '当前导图'), ...otherTopics(maps, mapId),
+  ].filter(item => item.map !== mapId || item.uid !== target?.getData('uid')) : [], [field, api, maps, mapId, target])
+  const matches = query ? candidates.filter(t => t.title.toLowerCase().includes(query[1].toLowerCase())).slice(0, 6) : []
   useEffect(() => { ref.current?.showModal() }, [])
   const save = () => {
     const text = value.trim()
@@ -86,9 +94,21 @@ export function NodeField({ api, field, onClose, maps, mapId }: Props) {
       {field === 'hyperlink' && <MapLinkPicker api={api} maps={maps} mapId={mapId} onChange={setValue} />}
       {field === 'icon' ? <NodeIconPicker icons={icons} onChange={setIcons} /> :
         field === 'note' ? <>
-          <textarea className="note-editor" aria-label="备注内容" autoFocus hidden={preview}
+          <textarea ref={noteInput} className="note-editor" aria-label="备注内容" autoFocus hidden={preview}
             placeholder={'支持 Markdown\n\n## 重点\n- **概念** 和例子\n- [ ] 待复习'}
-            value={value} onChange={e => setValue(e.target.value)} />
+            value={value} onSelect={e => setCursor(e.currentTarget.selectionStart)}
+            onChange={e => { setValue(e.target.value); setCursor(e.target.selectionStart) }} />
+          {query && matches.length > 0 && <div className="wiki-results">{matches.map((item, i) =>
+            <button type="button" key={i} onClick={() => {
+              const name = item.map === mapId ? item.title : item.mapName + '/' + item.title
+              const prefix = value.slice(0, query.index) + '[[' + name + ']]'
+              setValue(prefix + value.slice(cursor).replace(/^\]\]/, ''))
+              setCursor(prefix.length)
+              requestAnimationFrame(() => {
+                noteInput.current?.focus()
+                noteInput.current?.setSelectionRange(prefix.length, prefix.length)
+              })
+            }}>{item.title}<small>{item.mapName}</small></button>)}</div>}
           {preview && <div className="note-editor note-preview">
             {value.trim() ? <NoteMarkdown source={value} /> : <span className="muted">还没有备注内容</span>}
           </div>}
@@ -98,7 +118,7 @@ export function NodeField({ api, field, onClose, maps, mapId }: Props) {
         </label>}
       {error && <p role="alert">{error}</p>}
       <footer className="modal-footer">
-        {field === 'note' && <small className="spacer muted">Markdown</small>}
+        {field === 'note' && <small className="spacer muted">Markdown · 输入 [[ 引用知识点</small>}
         <button type="button" className="btn" onClick={onClose}>取消</button>
         <button className="btn primary" disabled={field === 'formula' && !value.trim()}>确定</button></footer>
     </form>
