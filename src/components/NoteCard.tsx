@@ -73,7 +73,9 @@ export function NoteCard({ note, canvas, scale, onEnter, onLeave, onClose }: Pro
       if (target instanceof Element && !ref.current?.contains(target) && !target.closest('.smm-node-note')) onClose()
     }
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose()
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      onClose()
     }
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('keydown', escape, true)
@@ -84,7 +86,7 @@ export function NoteCard({ note, canvas, scale, onEnter, onLeave, onClose }: Pro
   }, [onClose])
 
   return <aside ref={ref} className="note-card" aria-label={`节点备注 · ${title}`}
-    onPointerEnter={onEnter} onPointerLeave={onLeave} onWheel={event => event.stopPropagation()}>
+    onMouseEnter={onEnter} onMouseLeave={onLeave} onWheel={event => event.stopPropagation()}>
     <header>
       <StickyNote size={16} aria-hidden="true" />
       <strong title={title}>{title}</strong>

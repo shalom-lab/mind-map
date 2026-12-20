@@ -24,7 +24,10 @@ export function MindMapCanvas({ data, sceneKey, onReady, onChange }: Props) {
   const keepOpen = () => window.clearTimeout(hideTimer.current)
   const hideSoon = () => {
     keepOpen()
-    hideTimer.current = window.setTimeout(() => setNote(current => current?.pinned ? current : null), 180)
+    hideTimer.current = window.setTimeout(() => {
+      if (elRef.current?.parentElement?.querySelector('.note-card:hover')) return
+      setNote(current => current?.pinned ? current : null)
+    }, 240)
   }
 
   useEffect(() => {
