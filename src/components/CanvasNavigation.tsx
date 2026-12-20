@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MindMapInstance } from 'simple-mind-map'
 import { Shrink, Expand, Keyboard, LocateFixed, Minus, Plus, Presentation, Map as MapIcon, Search, Scan, X } from 'lucide-react'
 import type { MindMapNode } from '../types/map'
