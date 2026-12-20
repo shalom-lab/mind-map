@@ -2,7 +2,7 @@ import { emojiIconList } from './nodeEmoji'
 import MiniMap from 'simple-mind-map/src/plugins/MiniMap.js'
 import Search from 'simple-mind-map/src/plugins/Search.js'
 import Demonstrate from 'simple-mind-map/src/plugins/Demonstrate.js'
-import MindMap, { type MindMapInstance } from 'simple-mind-map'
+import MindMap, { type MindMapInstance, type RenderNode } from 'simple-mind-map'
 import Themes from 'simple-mind-map-plugin-themes'
 import Drag from 'simple-mind-map/src/plugins/Drag.js'
 import Export from 'simple-mind-map/src/plugins/Export.js'
@@ -54,9 +54,13 @@ export function ensurePlugins(): void {
 export type CreateMindMapInput = {
   el: HTMLElement
   data: MindMapFullData
+  notes: {
+    show: (text: string, left: number, bottom: number, node: RenderNode) => void
+    hide: () => void
+  }
 }
 
-export function createMindMap({ el, data }: CreateMindMapInput): MindMapInstance {
+export function createMindMap({ el, data, notes }: CreateMindMapInput): MindMapInstance {
   ensurePlugins()
   const api: MindMapInstance = new MindMap({
     el,
@@ -67,6 +71,14 @@ export function createMindMap({ el, data }: CreateMindMapInput): MindMapInstance
     viewData: data.view || undefined,
     readonly: false,
     iconList: emojiIconList,
+    customNoteContentShow: notes,
+    noteIcon: {
+      icon: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+        <path fill="#eeedff" stroke="#6359d7" stroke-width="1.7" d="M6 3h12a3 3 0 0 1 3 3v9l-6 6H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Z"/>
+        <path fill="#6359d7" d="M14 21v-4a3 3 0 0 1 3-3h4Z"/>
+        <path stroke="#5145bc" stroke-width="1.9" stroke-linecap="round" d="M7.5 8.5h9m-9 4h5"/>
+      </svg>`,
+    },
     errorHandler(code: string, error: unknown) {
       if (code === 'read_clipboard_error') {
         if (api.renderer.beingCopyData?.length) {

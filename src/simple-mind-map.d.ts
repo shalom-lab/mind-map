@@ -5,6 +5,8 @@ declare module 'simple-mind-map' {
     isRoot: boolean
     isGeneralization: boolean
     active(): void
+    getNodeIconSize(key: string): number
+    getNoteContentPosition(): { left: number; top: number }
     getStyle(key: string): unknown
     getData(key: string): unknown
   }

@@ -1,8 +1,9 @@
 import { bindCanvasPan } from '../mindmap/canvasPan'
-import { useEffect, useRef } from 'react'
-import type { MindMapInstance } from 'simple-mind-map'
+import { useEffect, useRef, useState } from 'react'
+import type { MindMapInstance, RenderNode } from 'simple-mind-map'
 import type { MindMapFullData } from '../types/map'
 import { createMindMap } from '../mindmap/engine'
+import { NoteCard, type NotePreview } from './NoteCard'
 
 interface Props {
   data: MindMapFullData
@@ -18,6 +19,13 @@ export function MindMapCanvas({ data, sceneKey, onReady, onChange }: Props) {
   const onReadyRef = useRef(onReady)
   const onChangeRef = useRef(onChange)
   const dataRef = useRef(data)
+  const [note, setNote] = useState<NotePreview | null>(null)
+  const hideTimer = useRef<number | undefined>(undefined)
+  const keepOpen = () => window.clearTimeout(hideTimer.current)
+  const hideSoon = () => {
+    keepOpen()
+    hideTimer.current = window.setTimeout(() => setNote(current => current?.pinned ? current : null), 180)
+  }
 
   useEffect(() => {
     onReadyRef.current = onReady
@@ -29,7 +37,35 @@ export function MindMapCanvas({ data, sceneKey, onReady, onChange }: Props) {
     const el = elRef.current
     if (!el) return
 
-    const api = createMindMap({ el, data: dataRef.current })
+    const dismiss = () => {
+      keepOpen()
+      setNote(null)
+    }
+    const api = createMindMap({
+      el, data: dataRef.current,
+      notes: {
+        show(text, left, bottom, node) {
+          keepOpen()
+          setNote(current => current?.pinned ? current : {
+            text: String(text), left, bottom, node, pinned: false,
+          })
+        },
+        hide: hideSoon,
+      },
+    })
+    const toggleNote = (target: unknown, event: unknown) => {
+      if (event instanceof MouseEvent) event.stopPropagation()
+      const node = target as RenderNode
+      const { left, top } = node.getNoteContentPosition()
+      keepOpen()
+      setNote(current => current?.pinned && current.node === node ? null : {
+        text: String(node.getData('note')), left, bottom: top, node, pinned: true,
+      })
+    }
+    api.on('node_note_click', toggleNote)
+    api.on('view_data_change', dismiss)
+    api.on('node_tree_render_start', dismiss)
+    api.on('resize', dismiss)
     const unbindPan = bindCanvasPan(el, api)
     apiRef.current = api
 
@@ -46,6 +82,11 @@ export function MindMapCanvas({ data, sceneKey, onReady, onChange }: Props) {
     onReadyRef.current(api)
 
     return () => {
+      keepOpen()
+      api.off('node_note_click', toggleNote)
+      api.off('view_data_change', dismiss)
+      api.off('node_tree_render_start', dismiss)
+      api.off('resize', dismiss)
       unbindPan()
       ro.disconnect()
       api.off('data_change', handleChange)
@@ -54,5 +95,9 @@ export function MindMapCanvas({ data, sceneKey, onReady, onChange }: Props) {
     }
   }, [sceneKey])
 
-  return <div ref={elRef} className="mind-canvas" />
+  return <>
+    <div ref={elRef} className="mind-canvas" />
+    {note && <NoteCard note={note} canvas={elRef.current!} scale={apiRef.current!.view.scale}
+      onEnter={keepOpen} onLeave={hideSoon} onClose={() => setNote(null)} />}
+  </>
 }
