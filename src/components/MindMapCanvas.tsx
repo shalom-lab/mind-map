@@ -92,22 +92,28 @@ export function MindMapCanvas({ data, sceneKey, locateOnOpen, onReady, onChange 
     }
     api.on('data_change', handleChange)
 
-    const compact = window.matchMedia('(max-width: 720px)')
+    const compact = window.matchMedia('(max-width: 720px), (max-height: 500px) and (orientation: landscape)')
     let small = compact.matches
-    let fitOnOpen = small && !dataRef.current.view && !locateOnOpen
+    let width = el.clientWidth
+    let panel = !!el.parentElement?.querySelector('.map-panel')
+    let needsFit = small && !dataRef.current.view && !locateOnOpen
+    const fitNewLayout = () => { if (small) needsFit = true }
     const fitIfNeeded = () => {
-      if (!fitOnOpen || !api.renderer.root?.group || !el.clientWidth) return
-      fitOnOpen = false
-      api.view.fit()
+      if (!needsFit || !api.renderer.root?.group || el.clientWidth < 60 || el.clientHeight < 60) return
+      needsFit = false
+      api.view.fit(undefined, false, 18)
     }
+    api.on('layout_change', fitNewLayout)
+    api.on('view_theme_change', fitNewLayout)
     api.on('node_tree_render_end', fitIfNeeded)
     const ro = new ResizeObserver(() => {
+      const hasPanel = !!el.parentElement?.querySelector('.map-panel')
+      if (small !== compact.matches || (small && (width !== el.clientWidth || panel !== hasPanel))) needsFit = true
+      small = compact.matches
+      width = el.clientWidth
+      panel = hasPanel
+      // resize queues a new tree. Fitting the previous positions shifts the map off screen.
       api.resize()
-      if (small !== compact.matches) {
-        small = compact.matches
-        fitOnOpen = true
-      }
-      fitIfNeeded()
     })
     ro.observe(el)
 
@@ -122,6 +128,8 @@ export function MindMapCanvas({ data, sceneKey, locateOnOpen, onReady, onChange 
       unbindPan()
       el.removeEventListener('click', jump, true)
       ro.disconnect()
+      api.off('layout_change', fitNewLayout)
+      api.off('view_theme_change', fitNewLayout)
       api.off('node_tree_render_end', fitIfNeeded)
       api.off('data_change', handleChange)
       api.destroy()

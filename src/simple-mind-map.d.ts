@@ -80,7 +80,7 @@ declare module 'simple-mind-map' {
       translateXY(x: number, y: number): void
       narrow: () => void
       enlarge: () => void
-      fit: () => void
+      fit: (bounds?: undefined, enlarge?: boolean, padding?: number) => void
     }
   }
 
