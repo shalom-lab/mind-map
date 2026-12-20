@@ -12,6 +12,8 @@ declare module 'simple-mind-map' {
   }
 
   export interface MindMapInstance {
+    nodeInnerPrefixList: unknown[]
+    render(): void
     getConfig(key: string): unknown
     updateConfig(options: Record<string, unknown>): void
     emit(event: string, ...args: unknown[]): void
@@ -77,6 +79,7 @@ declare module 'simple-mind-map' {
   }
 
   interface MindMapConstructor {
+    extendNodeDataNoStylePropList(keys: string[]): void
     new (opt: MindMapOptions): MindMapInstance
     usePlugin: (plugin: unknown, opt?: unknown) => MindMapConstructor
     defineTheme: (name: string, config: unknown) => void

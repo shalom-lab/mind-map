@@ -10,11 +10,14 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { MindMapInstance, RenderNode } from 'simple-mind-map'
 import { LAYOUTS } from '../mindmap/layouts'
 import { THEMES } from '../mindmap/themes'
-import type { MindMapNode } from '../types/map'
+import { setMarker } from '../mindmap/nodeMarkers'
+import type { LocalMapRecord, MindMapNode } from '../types/map'
 
 const MarkdownBranchDialog = lazy(() => import('./MarkdownBranchDialog'))
 
 type Props = {
+  maps: LocalMapRecord[]
+  mapId: string
   api: MindMapInstance | null
   layout: string
   theme: string
@@ -31,6 +34,7 @@ const icons: Record<string, string> = {
   上移节点: '⬆️', 下移节点: '⬇️', 添加概要: '📑', 删除节点: '🗑️', 仅删除当前节点: '➖',
   清除节点样式: '🧽', 复制节点: '📄', 剪切节点: '✂️', 粘贴节点: '📋',
   展开全部: '📂', 收起全部: '📁', 适应画布: '🔍', 添加Markdown: '📥',
+  添加待办: '☑️', 移除待办: '☑️', 子节点编号: '🔢', 取消编号: '🔢', 链接到节点: '🔗',
 }
 function ToolIcon({ label }: { label: string }) {
   return <span className="ui-emoji" aria-hidden="true">{icons[label]}</span>
@@ -45,7 +49,7 @@ const nodeCommands = [
   ['清除节点样式', 'REMOVE_CUSTOM_STYLES'],
 ]
 
-export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme }: Props) {
+export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, maps, mapId }: Props) {
   const [boxSelect, setBoxSelect] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [, setVersion] = useState(0)
@@ -241,7 +245,7 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme }:
         }} />
     </Suspense>}
     {frameDialog && api && <FrameDialog api={api} onClose={() => setFrameDialog(false)} />}
-    {field && api && <NodeField field={field} api={api} onClose={() => setField(null)} />}
+    {field && api && <NodeField field={field} api={api} maps={maps} mapId={mapId} onClose={() => setField(null)} />}
     <nav className="map-rail" aria-label="编辑面板">{panels.map(p =>
       <button key={p} aria-expanded={panel === p} aria-controls={panel === p ? "editor-drawer" : undefined} aria-pressed={panel === p} onClick={() => setPanel(panel === p ? null : p)}><ToolIcon label={p} />{p}</button>)}</nav>
     {panel && <aside className="map-panel" id="editor-drawer" aria-label={panel}><header><strong>{panel}</strong>
@@ -289,6 +293,13 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme }:
       {menu.node && <>
         {nodeCommands.slice(0, 3).map(([label, cmd]) => action(label, () => command(cmd)))}
         {markdownButton(false)}
+        {activeNode && api && !activeNode.isGeneralization && <>
+          {action(typeof activeNode.getData('taskDone') === 'boolean' ? '移除待办' : '添加待办', () =>
+            setMarker(api, activeNode, { taskDone: typeof activeNode.getData('taskDone') === 'boolean' ? undefined : false }))}
+          {action(activeNode.getData('numberChildren') ? '取消编号' : '子节点编号', () =>
+            setMarker(api, activeNode, { numberChildren: !activeNode.getData('numberChildren') }))}
+          {action('链接到节点', () => setField('hyperlink'))}
+        </>}
         <hr />
         {nodeCommands.slice(3, 6).map(([label, cmd]) => action(label, () => command(cmd)))}
         <hr />

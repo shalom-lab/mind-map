@@ -1,4 +1,5 @@
 import { emojiIconList } from './nodeEmoji'
+import { NodeMarkers } from './nodeMarkers'
 import MiniMap from 'simple-mind-map/src/plugins/MiniMap.js'
 import Search from 'simple-mind-map/src/plugins/Search.js'
 import Demonstrate from 'simple-mind-map/src/plugins/Demonstrate.js'
@@ -33,6 +34,8 @@ export function ensurePlugins(): void {
   if (pluginsReady) return
   Themes.init(MindMap)
   const register = MindMap.usePlugin.bind(MindMap)
+  MindMap.extendNodeDataNoStylePropList(['taskDone', 'numberChildren'])
+  register(NodeMarkers)
   register(RichText)
   register(Formula)
   register(MiniMap)

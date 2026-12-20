@@ -1,246 +1,122 @@
 import { deleteFile, getFile, listMaps, mapPath, putFile } from '../github/client'
-import { isConfigured } from '../github/storage'
+import { repositoryKey } from '../github/storage'
 import { friendlyGithubError, type GithubSettings } from '../github/types'
-import { createDocument, type LocalMapRecord, type MapDocument, type MindMapFullData } from '../types/map'
-import {
-  confirmMatchingRemote,
-  loadAllLocal,
-  loadLocal,
-  parseMapDocument,
-  removeLocal,
-  serializeDocument,
-  upsertLocal,
-} from './storage'
+import { contentKey, createDocument, type LocalMapRecord, type MapDocument, type MindMapFullData } from '../types/map'
+import { loadAllLocal, parseMapDocument, removeLocal, replaceLocal, serializeDocument } from './storage'
 
-export { loadLocal }
-
-export type SyncResult = {
-  maps: LocalMapRecord[]
-  warnings: string[]
+export async function listVisibleMaps(repo: string) {
+  const all = await loadAllLocal(repo)
+  return all.filter(record => !record.deleted)
 }
 
-export async function listVisibleMaps(): Promise<LocalMapRecord[]> {
-  const all = await loadAllLocal()
-  return all.filter((m) => !m.deleted)
+function draft(repo: string, doc: MapDocument): LocalMapRecord {
+  return { ...doc, repo, revision: crypto.randomUUID(), path: null, sha: null, dirty: true, deleted: false }
 }
 
-export async function createLocalMap(title = '未命名导图', data?: MindMapFullData): Promise<LocalMapRecord> {
+export function createLocalMap(repo: string, title = '未命名导图', data?: MindMapFullData) {
   const doc = createDocument(title)
   if (data) doc.mindMap = data
-  const record: LocalMapRecord = {
-    ...doc,
-    path: null,
-    sha: null,
-    dirty: true,
-    deleted: false,
-  }
-  await upsertLocal(record)
-  return record
+  return replaceLocal(undefined, draft(repo, doc))
 }
 
-export async function saveMapLocal(
-  doc: MapDocument,
-  meta?: Partial<Pick<LocalMapRecord, 'path' | 'sha' | 'dirty' | 'deleted'>>,
-): Promise<LocalMapRecord> {
-  const prev = await loadLocal(doc.id)
-  const record: LocalMapRecord = {
-    ...doc,
-    path: meta?.path !== undefined ? meta.path : (prev?.path ?? null),
-    sha: meta?.sha !== undefined ? meta.sha : (prev?.sha ?? null),
-    dirty: meta?.dirty ?? true,
-    deleted: meta?.deleted ?? false,
-  }
-  await upsertLocal(record)
-  return record
+export function saveMapLocal(prev: LocalMapRecord, doc: MapDocument, dirty: boolean) {
+  return replaceLocal(prev, { ...prev, ...doc, dirty })
 }
 
-/** Write local first; if token is configured, also put to the data repo. */
-export async function saveMap(
-  doc: MapDocument,
-  settings: GithubSettings,
-): Promise<{ record: LocalMapRecord; localOnly: boolean }> {
-  const updated: MapDocument = {
-    ...doc,
-    updatedAt: new Date().toISOString(),
-  }
-  const prev = await loadLocal(doc.id)
-  const path = prev?.path || mapPath(updated.id)
-  const local = await saveMapLocal(updated, {
-    path,
-    sha: prev?.sha ?? null,
-    dirty: true,
-    deleted: false,
-  })
+function checkRepository(record: LocalMapRecord, settings: GithubSettings) {
+  if (record.repo !== repositoryKey(settings)) throw new Error('数据仓已切换，请重新打开导图。')
+}
 
-  if (!isConfigured(settings)) {
-    return { record: local, localOnly: true }
-  }
-
+export async function publishMap(local: LocalMapRecord, settings: GithubSettings) {
+  checkRepository(local, settings)
+  if (!local.repo || !local.dirty) return local
   const result = await putFile(
-    settings,
-    path,
-    serializeDocument(updated),
-    prev?.path ? `Update mind map: ${updated.title}` : `Add mind map: ${updated.title}`,
-    prev?.sha ?? undefined,
+    settings, local.path || mapPath(local.id), serializeDocument(local),
+    local.sha ? `Update mind map: ${local.title}` : `Add mind map: ${local.title}`,
+    local.sha ?? undefined,
   )
-  const record = await saveMapLocal(updated, {
-    path: result.path,
-    sha: result.sha,
-    dirty: false,
-    deleted: false,
-  })
-  return { record, localOnly: false }
+  return replaceLocal(local, { ...local, path: result.path, sha: result.sha, dirty: false })
 }
 
-/**
- * Local delete takes effect immediately. If a token is present, also
- * delete the remote file; otherwise keep a deleted flag for later sync.
- */
-export async function deleteMap(
-  id: string,
-  settings: GithubSettings,
-): Promise<{ remoteDeleted: boolean; warning?: string }> {
-  const prev = await loadLocal(id)
-  if (!prev) return { remoteDeleted: false }
-
-  if (!prev.path) {
-    await removeLocal(id)
-    return { remoteDeleted: false }
+export async function deleteMap(prev: LocalMapRecord, settings: GithubSettings) {
+  checkRepository(prev, settings)
+  if (!prev.path || !prev.sha || !prev.repo) {
+    await removeLocal(prev)
+    return '已删除本机导图'
   }
-
-  const marked: LocalMapRecord = { ...prev, deleted: true, dirty: false }
-  await upsertLocal(marked)
-
-  if (!isConfigured(settings)) {
-    return { remoteDeleted: false }
-  }
-
+  const marked = await replaceLocal(prev, { ...prev, deleted: true })
   try {
-    let sha = prev.sha
-    if (!sha) {
-      const file = await getFile(settings, prev.path)
-      sha = file.sha
-    }
-    await deleteFile(
-      settings,
-      prev.path,
-      sha,
-      `Delete mind map: ${prev.title}`,
-    )
-    await removeLocal(id)
-    return { remoteDeleted: true }
-  } catch (err) {
-    return { remoteDeleted: false, warning: friendlyGithubError(err) }
+    await deleteFile(settings, prev.path, prev.sha, `Delete mind map: ${prev.title}`)
+    await removeLocal(marked)
+    return '已删除本机与远程文件'
+  } catch (error) {
+    // Show the map again so a failed delete can be reviewed and retried explicitly.
+    await replaceLocal(marked, prev)
+    throw error
   }
 }
 
-/** Pull remote maps, merge with local-first records, and flush pending deletes. */
-export async function refreshMaps(
-  settings: GithubSettings,
-): Promise<SyncResult> {
+export async function refreshMaps(settings: GithubSettings, isOpen: (id: string) => boolean) {
+  const repo = repositoryKey(settings)
   const warnings: string[] = []
+  if (!repo) return warnings
+  const local = await loadAllLocal(repo)
+  const { items: remote, complete } = await listMaps(settings)
+  const byPath = new Map(local.filter(m => m.path).map(m => [m.path, m]))
+  const byId = new Map(local.map(m => [m.id, m]))
+  const remotePaths = new Set(remote.map(item => item.path))
 
-  if (!isConfigured(settings)) {
-    return { maps: await listVisibleMaps(), warnings }
+  async function pull(item: typeof remote[number]) {
+    const existing = byPath.get(item.path) ?? byId.get(item.name.slice(0, -5))
+    if (existing && isOpen(existing.id)) return
+    if (existing && !existing.deleted && !existing.dirty && existing.sha === item.sha) return
+    const file = await getFile(settings, item.path)
+    const doc = parseMapDocument(file.text, file)
+    const prev = existing ?? byId.get(doc.id)
+    if (isOpen(doc.id)) return
+    if (prev && (prev.id !== doc.id || (prev.path && prev.path !== file.path))) {
+      throw new Error('文件路径或导图标识冲突，已保留本机版本。')
+    }
+    const next = { ...draft(repo, doc), dirty: false, path: file.path, sha: file.sha }
+    if (prev?.dirty && contentKey(prev) !== contentKey(doc)) {
+      if (prev.sha === file.sha) return
+      const copy = draft(repo, { ...prev, id: crypto.randomUUID(), title: prev.title + '（本机副本）' })
+      await replaceLocal(prev, next, copy)
+      warnings.push(`「${prev.title}」两端都有修改，已保留远端版本和本机副本。`)
+      return
+    }
+    await replaceLocal(prev, next)
   }
 
-  const local = await loadAllLocal()
-
-  for (const rec of local.filter((m) => m.deleted && m.path)) {
-    try {
-      let sha = rec.sha
-      if (!sha) {
-        const file = await getFile(settings, rec.path!)
-        sha = file.sha
+  const queue = remote.values()
+  async function worker() {
+    for (const item of queue) {
+      try {
+        await pull(item)
+      } catch (error) {
+        warnings.push(`${item.name}：${friendlyGithubError(error)}`)
       }
-      await deleteFile(
-        settings,
-        rec.path!,
-        sha,
-        `Delete mind map: ${rec.title}`,
-      )
-      await removeLocal(rec.id)
-    } catch (err) {
-      warnings.push(`${rec.title || rec.id}：${friendlyGithubError(err)}`)
     }
   }
+  await Promise.all(Array.from({ length: Math.min(remote.length, 4) }, worker))
 
-  let remote
-  try {
-    remote = await listMaps(settings)
-  } catch (err) {
-    warnings.push(friendlyGithubError(err))
-    return { maps: await listVisibleMaps(), warnings }
-  }
-
-  const remaining = await loadAllLocal()
-  const byPath = new Map(
-    remaining.filter((m) => m.path).map((m) => [m.path as string, m]),
-  )
-  const byId = new Map(remaining.map((m) => [m.id, m]))
-  const remotePaths = new Set(remote.map((item) => item.path))
-
-  for (const item of remote) {
-    const existing =
-      byPath.get(item.path) || byId.get(item.name.replace(/\.json$/i, ''))
-    if (existing?.deleted) continue
-    if (existing?.dirty && existing.sha !== item.sha) continue
-    if (existing && !existing.dirty && existing.sha === item.sha) continue
-    try {
-      const file = await getFile(settings, item.path)
-      const doc = parseMapDocument(file.text, {
-        path: file.path,
-        name: item.name,
-      })
-      if (existing?.dirty) {
-        await confirmMatchingRemote(doc, file.path, file.sha)
-        continue
-      }
-      const collision = byId.get(doc.id)
-      if (collision && collision.path && collision.path !== file.path && collision.dirty) {
-        // Another local dirty map already owns this id; keep local.
-        continue
-      }
-      await upsertLocal({
-        ...doc,
-        path: file.path,
-        sha: file.sha,
-        dirty: false,
-        deleted: false,
-      })
-    } catch (err) {
-      warnings.push(`${item.name}：${friendlyGithubError(err)}`)
+  // Never infer a deletion from a partial or failed listing.
+  if (!complete && (remote.length || local.some(m => m.sha))) warnings.push('远端目录不完整，已保留本机缓存。')
+  if (warnings.length || !complete) return warnings
+  for (const rec of local) {
+    if (!rec.path || remotePaths.has(rec.path) || isOpen(rec.id)) continue
+    if (rec.dirty && !rec.deleted) {
+      await replaceLocal(rec, { ...rec, path: null, sha: null })
+      warnings.push(`「${rec.title}」远端文件已移除，本机修改已保留。`)
+    } else {
+      await removeLocal(rec)
     }
   }
-
-  const after = await loadAllLocal()
-  for (const rec of after) {
-    if (rec.deleted) continue
-    if (rec.dirty) continue
-    if (rec.path && !remotePaths.has(rec.path)) {
-      await removeLocal(rec.id)
-    }
-  }
-
-  return { maps: await listVisibleMaps(), warnings }
+  return warnings
 }
 
-export async function renameMap(
-  id: string,
-  title: string,
-  settings: GithubSettings,
-): Promise<LocalMapRecord> {
-  const prev = await loadLocal(id)
-  if (!prev || prev.deleted) {
-    throw new Error('找不到要重命名的导图')
-  }
-  const next: MapDocument = {
-    version: 1,
-    id: prev.id,
-    title: title.trim() || '未命名导图',
-    updatedAt: new Date().toISOString(),
-    mindMap: prev.mindMap,
-  }
-  const { record } = await saveMap(next, settings)
-  return record
+export async function renameMap(prev: LocalMapRecord, title: string, settings: GithubSettings) {
+  checkRepository(prev, settings)
+  const next = { ...prev, title: title.trim() || '未命名导图', updatedAt: new Date().toISOString(), dirty: true }
+  return publishMap(await replaceLocal(prev, next), settings)
 }

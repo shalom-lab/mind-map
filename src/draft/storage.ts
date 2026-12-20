@@ -1,5 +1,4 @@
 import {
-  contentKey,
   idFromPath,
   normalizeFullData,
   titleFromNode,
@@ -8,100 +7,122 @@ import {
   type MindMapFullData,
 } from '../types/map'
 
+import { loadSettings, repositoryKey } from '../github/storage'
+import { validateTree } from '../mindmap/validateTree'
+
 const IDB_NAME = 'mindmap-byok'
-const IDB_VERSION = 1
-const IDB_STORE = 'maps'
+const IDB_VERSION = 2
+const IDB_STORE = 'repositoryMaps'
 
 function openIdb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, IDB_VERSION)
-    req.onerror = () => reject(req.error ?? new Error('indexedDB open failed'))
+    req.onblocked = () => reject(new Error('请关闭其他旧版导图页面后刷新。'))
+    req.onerror = () => reject(req.error)
     req.onupgradeneeded = () => {
       const db = req.result
-      if (!db.objectStoreNames.contains(IDB_STORE)) {
-        db.createObjectStore(IDB_STORE, { keyPath: 'id' })
+      const store = db.createObjectStore(IDB_STORE, { keyPath: ['repo', 'id'] })
+      store.createIndex('repo', 'repo')
+      if (!db.objectStoreNames.contains('maps')) return
+
+      // Legacy rows have no repository identity. Never replay an unscoped deletion.
+      const repo = repositoryKey(loadSettings())
+      const cursor = req.transaction!.objectStore('maps').openCursor()
+      cursor.onsuccess = () => {
+        const row = cursor.result
+        if (!row) return
+        const old = row.value
+        if (old?.version === 1 && old.id && old.mindMap && !old.deleted) {
+          const binding = repo && old.sha ? {} : { path: null, sha: null, dirty: true }
+          store.add({ ...old, ...binding, repo, revision: crypto.randomUUID() })
+        }
+        row.continue()
       }
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      req.result.onversionchange = () => req.result.close()
+      resolve(req.result)
+    }
   })
 }
 
-function withStore<T>(
-  mode: IDBTransactionMode,
-  fn: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<T> {
-  return openIdb().then(
-    (db) =>
-      new Promise<T>((resolve, reject) => {
-        const tx = db.transaction(IDB_STORE, mode)
-        const store = tx.objectStore(IDB_STORE)
-        const req = fn(store)
-        req.onerror = () =>
-          reject(req.error ?? new Error('indexedDB request failed'))
-        req.onsuccess = () => resolve(req.result)
-        tx.oncomplete = () => db.close()
-        tx.onerror = () => reject(tx.error ?? new Error('indexedDB tx failed'))
-      }),
-  )
-}
-
-function isRecord(value: unknown): value is LocalMapRecord {
-  if (!value || typeof value !== 'object') return false
-  const rec = value as LocalMapRecord
-  return rec.version === 1 && typeof rec.id === 'string' && Boolean(rec.mindMap)
-}
-
-export async function loadAllLocal(): Promise<LocalMapRecord[]> {
-  try {
-    const rows = await withStore('readonly', (store) => store.getAll())
-    return (rows as unknown[])
-      .filter(isRecord)
-      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
-  } catch {
-    return []
-  }
-}
-
-export async function loadLocal(id: string): Promise<LocalMapRecord | null> {
-  try {
-    const row = await withStore('readonly', (store) => store.get(id))
-    return isRecord(row) ? row : null
-  } catch {
-    return null
-  }
-}
-
-export async function upsertLocal(record: LocalMapRecord): Promise<void> {
-  await withStore('readwrite', (store) => store.put(record))
-}
-
-// Recheck inside the write transaction in case another tab edited during the fetch.
-export async function confirmMatchingRemote(doc: MapDocument, path: string, sha: string) {
+// A successful request may still be rolled back, for example on a quota error.
+async function transaction<T>(mode: IDBTransactionMode, start: (store: IDBObjectStore) => () => T) {
   const db = await openIdb()
   try {
-    await new Promise<void>((resolve,reject) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite')
-      const store = tx.objectStore(IDB_STORE)
-      const req = store.get(doc.id)
-      req.onsuccess = () => {
-        const local = req.result
-        if (isRecord(local) && local.dirty && !local.deleted && local.path === path &&
-          local.sha === sha && contentKey(local) === contentKey(doc)) {
-          store.put({ ...local, updatedAt: doc.updatedAt, dirty: false })
-        }
-      }
-      tx.oncomplete = () => resolve()
-      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, mode)
+      tx.onabort = () => reject(tx.error ?? new Error('导图已在其他页面更新，请先导出当前内容再重新打开。'))
+      const result = start(tx.objectStore(IDB_STORE))
+      tx.oncomplete = () => resolve(result())
     })
-  } finally { db.close() }
+  } finally {
+    db.close()
+  }
 }
 
-export async function removeLocal(id: string): Promise<void> {
-  try {
-    await withStore('readwrite', (store) => store.delete(id))
-  } catch {
-    // ignore
-  }
+export async function loadAllLocal(repo: string): Promise<LocalMapRecord[]> {
+  const rows = await transaction('readonly', store => {
+    const request = store.index('repo').getAll(repo)
+    return () => request.result as LocalMapRecord[]
+  })
+  return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+}
+
+export function loadLocal(repo: string, id: string): Promise<LocalMapRecord | undefined> {
+  return transaction('readonly', store => {
+    const request = store.get([repo, id])
+    return () => request.result
+  })
+}
+
+// Compare the revision inside the same transaction as the write and any conflict copy.
+export function replaceLocal(previous: LocalMapRecord | undefined, next: LocalMapRecord, copy?: LocalMapRecord) {
+  const record = { ...next, revision: crypto.randomUUID() }
+  return transaction('readwrite', store => {
+    const request = store.get([record.repo, record.id])
+    request.onsuccess = () => {
+      if (request.result?.revision !== previous?.revision) {
+        store.transaction.abort()
+        return
+      }
+      if (copy) store.add(copy)
+      store.put(record)
+    }
+    return () => record
+  })
+}
+
+export function removeLocal(record: LocalMapRecord) {
+  return transaction('readwrite', store => {
+    const key = [record.repo, record.id]
+    const request = store.get(key)
+    request.onsuccess = () => {
+      if (request.result?.revision === record.revision) store.delete(key)
+      else if (request.result) store.transaction.abort()
+    }
+    return () => undefined
+  })
+}
+
+// Only unbound local drafts can follow a first-time connection.
+export function attachLocalDrafts(repo: string) {
+  return transaction('readwrite', store => {
+    const request = store.index('repo').openCursor('')
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) return
+      const draft: LocalMapRecord = cursor.value
+      const lookup = store.get([repo, draft.id])
+      lookup.onsuccess = () => {
+        const id = lookup.result ? crypto.randomUUID() : draft.id
+        store.add({ ...draft, repo, id, revision: crypto.randomUUID(), sha: null, path: null, dirty: true })
+        cursor.delete()
+        cursor.continue()
+      }
+    }
+    return () => undefined
+  })
 }
 
 export function parseMapDocument(
@@ -110,7 +131,7 @@ export function parseMapDocument(
 ): MapDocument {
   let parsed: unknown
   try {
-    parsed = JSON.parse(text)
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ''))
   } catch {
     throw new Error('无法解析 JSON：文件内容不是合法 JSON')
   }
@@ -123,6 +144,7 @@ export function parseMapDocument(
   }
 
   if (obj.version === 1 && obj.mindMap) {
+    validateTree(obj.mindMap.root ?? obj.mindMap)
     const mindMap = normalizeFullData(obj.mindMap)
     const id =
       (typeof obj.id === 'string' && obj.id) ||
@@ -151,6 +173,7 @@ export function parseMapDocument(
   if (!hasRoot && !hasNode) {
     throw new Error('文件不是有效的思维导图（缺少 mindMap / root / data）')
   }
+  validateTree(obj.root ?? obj)
   const mindMap: MindMapFullData = hasRoot
     ? normalizeFullData(obj)
     : normalizeFullData({ root: obj })

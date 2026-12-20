@@ -1,7 +1,26 @@
 import { useEffect, useState } from 'react'
 import type { MindMapInstance } from 'simple-mind-map'
-import { Shrink, Expand, LocateFixed, Minus, Plus, Presentation, Map as MapIcon, Search, Scan } from 'lucide-react'
+import { Shrink, Expand, Keyboard, LocateFixed, Minus, Plus, Presentation, Map as MapIcon, Search, Scan, X } from 'lucide-react'
 import type { MindMapNode } from '../types/map'
+
+const shortcuts = [
+  ['添加子节点', 'Tab'], ['添加同级节点', 'Enter'], ['插入父节点', 'Shift + Tab'],
+  ['展开或收起', '/'], ['上移或下移', 'Ctrl + ↑ / ↓'], ['添加概要', 'Ctrl + G'],
+  ['仅删除当前节点', 'Shift + Backspace'], ['回到中心', 'Ctrl + Enter'],
+  ['撤销 / 重做', 'Ctrl + Z / Y'], ['临时平移', '空格 + 拖动'],
+]
+
+function ShortcutDialog({ close }: { close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { ref.current?.showModal() }, [])
+  return <dialog className="modal narrow import-dialog shortcuts" ref={ref} aria-label="快捷键"
+    onCancel={close} onKeyDown={event => event.stopPropagation()}>
+    <header className="modal-header"><h2>快捷键</h2>
+      <button className="icon-btn" aria-label="关闭快捷键" onClick={close}><X size={16} /></button>
+    </header>
+    {shortcuts.map(([name, key]) => <div className="property-row" key={name}>{name}<kbd>{key}</kbd></div>)}
+  </dialog>
+}
 
 function branchDepth(node: MindMapNode | null): number {
   let depth = 0
@@ -70,6 +89,7 @@ export function CanvasNavigation({ api }: { api: MindMapInstance }) {
   const [info,setInfo] = useState({currentIndex:-1,total:0})
   const [searched,setSearched] = useState('')
   const [full,setFull] = useState(false)
+  const [showKeys, setShowKeys] = useState(false)
   const [error,setError] = useState('')
   useEffect(() => {
     const zoom = (v: unknown) => setScale(Number(v))
@@ -98,11 +118,13 @@ export function CanvasNavigation({ api }: { api: MindMapInstance }) {
     }}><LocateFixed />回到中心</button>
     <button onClick={() => api.view.fit()}><Scan />适应画布</button>
     <ExpansionLevel api={api} />
-    <button aria-pressed={mini} onClick={() => setMini(!mini)}><MapIcon />小地图</button>
-    <button aria-pressed={find} onClick={toggleFind}><Search />查找替换</button>
+    <button aria-pressed={mini} onClick={() => { if (find) toggleFind(); setMini(!mini) }}><MapIcon />小地图</button>
+    <button aria-pressed={find} onClick={() => { setMini(false); toggleFind() }}><Search />查找替换</button>
     <button onClick={() => { const task = full ? document.exitFullscreen() : document.querySelector('.editor')!.requestFullscreen()
       void task.catch(() => setError('浏览器未允许全屏')) }}>{full ? <Shrink /> : <Expand />}{full ? '退出全屏' : '全屏'}</button>
     <button onClick={() => api.demonstrate.enter()}><Presentation />演示</button>
+    <button aria-label="快捷键" title="快捷键" onClick={() => setShowKeys(true)}><Keyboard /></button>
+    {showKeys && <ShortcutDialog close={() => setShowKeys(false)} />}
     {error && <span role="status">{error}</span>}
   </footer>
 }

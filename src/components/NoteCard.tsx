@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { StickyNote, X } from 'lucide-react'
 import type { RenderNode } from 'simple-mind-map'
+import { NoteMarkdown } from './NoteMarkdown'
 
 export type NotePreview = {
   node: RenderNode
@@ -19,7 +20,7 @@ type Props = {
   onClose: () => void
 }
 
-// XMind can supply HTML notes. Keep paragraph breaks and render only text.
+// Rich-text node titles are displayed on a single line.
 function plainText(text: string) {
   const template = document.createElement('template')
   template.innerHTML = text.replace(/<br\s*\/?>|<\/(?:p|li|div)>/gi, '\n')
@@ -32,8 +33,6 @@ export function NoteCard({ note, canvas, scale, onEnter, onLeave, onClose }: Pro
     const text = String(note.node.getData('text') ?? '')
     return (note.node.getData('richText') ? plainText(text) : text) || '节点备注'
   }, [note.node])
-  const body = useMemo(() => /^\s*<(?:html|p|div|ul|ol|br|span)\b/i.test(note.text)
-    ? plainText(note.text) : note.text, [note.text])
 
   useLayoutEffect(() => {
     const card = ref.current!
@@ -54,7 +53,7 @@ export function NoteCard({ note, canvas, scale, onEnter, onLeave, onClose }: Pro
       return
     }
     card.hidden = false
-    card.style.width = Math.min(308, availableWidth) + 'px'
+    card.style.width = Math.min(344, availableWidth) + 'px'
     card.style.maxHeight = 'min(320px, 45dvh)'
     const flip = below < card.offsetHeight && above > below
     const space = Math.max(84, flip ? above : below)
@@ -92,6 +91,6 @@ export function NoteCard({ note, canvas, scale, onEnter, onLeave, onClose }: Pro
       <strong title={title}>{title}</strong>
       <button type="button" onClick={onClose} title="关闭备注" aria-label="关闭备注"><X size={14} /></button>
     </header>
-    <div className="note-body" key={String(note.node.getData('uid'))}>{body}</div>
+    <div className="note-body" key={String(note.node.getData('uid'))}><NoteMarkdown source={note.text} /></div>
   </aside>
 }

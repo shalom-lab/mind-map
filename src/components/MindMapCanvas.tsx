@@ -69,6 +69,20 @@ export function MindMapCanvas({ data, sceneKey, onReady, onChange }: Props) {
     api.on('view_data_change', dismiss)
     api.on('node_tree_render_start', dismiss)
     api.on('resize', dismiss)
+    const jump = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || event.ctrlKey || event.metaKey || event.shiftKey) return
+      const anchor = event.target.closest('a')
+      const link = anchor?.getAttribute('href') || anchor?.getAttribute('xlink:href')
+      if (!link || !link.startsWith(location.origin + location.pathname + '#')) return
+      const params = new URLSearchParams(new URL(link).hash.slice(1))
+      if (params.get('map') !== sceneKey) return
+      event.preventDefault()
+      event.stopPropagation()
+      const uid = params.get('node')
+      if (uid) api.execCommand('GO_TARGET_NODE', uid)
+      else if (api.renderer.root) api.renderer.moveNodeToCenter(api.renderer.root, false)
+    }
+    el.addEventListener('click', jump, true)
     const unbindPan = bindCanvasPan(el, api)
     apiRef.current = api
 
@@ -91,6 +105,7 @@ export function MindMapCanvas({ data, sceneKey, onReady, onChange }: Props) {
       api.off('node_tree_render_start', dismiss)
       api.off('resize', dismiss)
       unbindPan()
+      el.removeEventListener('click', jump, true)
       ro.disconnect()
       api.off('data_change', handleChange)
       api.destroy()

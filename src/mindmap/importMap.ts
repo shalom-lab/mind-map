@@ -1,4 +1,4 @@
-import DOMPurify from 'dompurify'
+import { validateTree } from './validateTree'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { Content } from 'mdast'
 import { normalizeFullData, titleFromNode, type MindMapNode } from '../types/map'
@@ -10,12 +10,41 @@ function textOf(part: Content): string {
   return part.type === 'image' ? part.alt ?? '' : ''
 }
 
+function inlineHtml(part: Content): string {
+  if (part.type === 'strong') return '<strong>' + part.children.map(inlineHtml).join('') + '</strong>'
+  if (part.type === 'emphasis') return '<em>' + part.children.map(inlineHtml).join('') + '</em>'
+  if ('children' in part) return part.children.map(inlineHtml).join('')
+  return textOf(part).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\n', '<br>')
+}
+
+function markdownData(part: Content, listItem: boolean): MindMapNode['data'] {
+  const text = textOf(part)
+  const task = listItem && /^\[([ xX])\]\s+/.exec(text)
+  const data: MindMapNode['data'] = { text: task ? text.slice(task[0].length) : text }
+  if (task) data.taskDone = task[1].toLowerCase() === 'x'
+  if ('children' in part) {
+    const link = part.children.find(child => child.type === 'link')
+    if (link?.type === 'link' && /^https?:\/\//i.test(link.url)) data.hyperlink = link.url
+    if (part.children.some(child => child.type === 'strong' || child.type === 'emphasis')) {
+      const html = inlineHtml(part)
+      data.text = '<p>' + (task ? html.replace(/^\[[ xX]\]\s+/, '') : html) + '</p>'
+      data.richText = true
+    }
+  }
+  if (part.type === 'code') {
+    data.text = part.lang ? part.lang + ' 代码' : '代码块'
+    const fence = '~'.repeat(Math.max(3, ...Array.from(part.value.matchAll(/~+/g), m => m[0].length + 1)))
+    data.note = [fence + (part.lang ?? ''), part.value, fence].join('\n')
+  }
+  return data
+}
+
 export function markdownBranches(markdown: string): MindMapNode[] {
   const branches: MindMapNode[] = []
   const root: MindMapNode = { data: { text: '' }, children: branches }
   const stack = [{ depth: 0, node: root }]
-  function append(parent: MindMapNode, text: string) {
-    const child: MindMapNode = { data: { text }, children: [] }
+  function append(parent: MindMapNode, part: Content, listItem = false) {
+    const child: MindMapNode = { data: markdownData(part, listItem), children: [] }
     parent.children!.push(child)
     return child
   }
@@ -24,16 +53,16 @@ export function markdownBranches(markdown: string): MindMapNode[] {
       for (const item of part.children) {
         const [first, ...rest] = item.children
         const label = first && first.type !== 'list' ? textOf(first).trim() : ''
-        const child = label ? append(parent, label) : parent
+        const child = label ? append(parent, first, true) : parent
         for (const block of first?.type === 'list' ? item.children : rest) addPart(child, block)
       }
-    } else if (textOf(part).trim()) append(parent, textOf(part))
+    } else if (textOf(part).trim()) append(parent, part)
   }
   for (const part of fromMarkdown(markdown.replace(/^\uFEFF/, '')).children) {
     if (part.type === 'heading') {
       if (!textOf(part).trim()) continue
       while (stack.length > 1 && stack.at(-1)!.depth >= part.depth) stack.pop()
-      stack.push({ depth: part.depth, node: append(stack.at(-1)!.node, textOf(part)) })
+      stack.push({ depth: part.depth, node: append(stack.at(-1)!.node, part) })
     } else addPart(stack.at(-1)!.node, part)
   }
   if (!branches.length) throw new Error('Markdown 中没有可导入的内容。')
@@ -43,20 +72,6 @@ export function markdownBranches(markdown: string): MindMapNode[] {
 export function markdownTree(markdown: string, title: string): MindMapNode {
   const children = markdownBranches(markdown)
   return children.length === 1 ? children[0] : { data: { text: title }, children }
-}
-
-function validateTree(value: unknown): asserts value is MindMapNode {
-  if (!value || typeof value !== 'object' || !('data' in value)) throw new Error('文件缺少节点数据。')
-  const { data, children } = value as MindMapNode
-  if (typeof data?.text !== 'string') throw new Error('节点缺少文本。')
-  if (children !== undefined && !Array.isArray(children)) throw new Error('子节点格式错误。')
-  if (data.richText) data.text = DOMPurify.sanitize(data.text, {
-    ALLOWED_TAGS: ['p','br','span','strong','b','i','em','u','s','sub','sup'],
-    ALLOWED_ATTR: ['class','style','data-value'],
-  })
-  if (typeof data.hyperlink === 'string' && !/^https?:\/\//i.test(data.hyperlink)) delete data.hyperlink
-  if (data.note && typeof data.note === 'string') data.note = DOMPurify.sanitize(data.note)
-  for (const child of children ?? []) validateTree(child)
 }
 
 export async function readImport(file: File | null, markdown: string) {

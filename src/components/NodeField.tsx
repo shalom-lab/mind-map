@@ -1,13 +1,47 @@
 import { recordIconUsage } from '../mindmap/iconUsage'
 import { NodeIconPicker } from './NodeIconPicker'
+import { NoteMarkdown } from './NoteMarkdown'
 import { useEffect, useRef, useState } from 'react'
 import type { MindMapInstance } from 'simple-mind-map'
+import { catalogNodes } from '../mindmap/catalog'
+import type { LocalMapRecord } from '../types/map'
 
 const fields = { note: '备注', tag: '标签', hyperlink: '超链接', formula: '公式', icon: '节点图标' }
 export type NodeFieldKey = keyof typeof fields
-type Props = { api: MindMapInstance; field: NodeFieldKey; onClose: () => void }
+type Props = { api: MindMapInstance; field: NodeFieldKey; onClose: () => void; maps: LocalMapRecord[]; mapId: string }
 
-export function NodeField({ api, field, onClose }: Props) {
+function MapLinkPicker({ api, maps, mapId, onChange }: Pick<Props, 'api' | 'maps' | 'mapId'> & {
+  onChange: (url: string) => void
+}) {
+  const [dest, setDest] = useState('')
+  const [node, setNode] = useState('')
+  const root = dest === mapId ? api.renderer.renderTree : maps.find(m => m.id === dest)?.mindMap.root
+  const nodes = root ? catalogNodes(root).filter(item => item.uid) : []
+  function choose(id: string, uid: string) {
+    setDest(id)
+    setNode(uid)
+    const params = new URLSearchParams({ map: id })
+    if (uid) params.set('node', uid)
+    onChange(id ? location.origin + location.pathname + '#' + params : '')
+  }
+  return <div className="map-link-picker">
+    <label className="field"><span>关联导图</span>
+      <select value={dest} onChange={e => choose(e.target.value, '')}>
+        <option value="">选择导图…</option>
+        <option value={mapId}>当前导图</option>
+        {maps.filter(m => m.id !== mapId).map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
+      </select>
+    </label>
+    {dest && <label className="field"><span>跳转到</span>
+      <select value={node} onChange={e => choose(dest, e.target.value)}>
+        <option value="">中心主题</option>
+        {nodes.slice(1).map(n => <option key={n.uid} value={n.uid}>{n.title}</option>)}
+      </select>
+    </label>}
+  </div>
+}
+
+export function NodeField({ api, field, onClose, maps, mapId }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const [target] = useState(() => api.renderer.activeNodeList[0])
   const [value, setValue] = useState<string>(() => {
@@ -19,6 +53,7 @@ export function NodeField({ api, field, onClose }: Props) {
     return Array.isArray(existing) ? [...existing] : []
   })
   const [error, setError] = useState('')
+  const [preview, setPreview] = useState(false)
   useEffect(() => { ref.current?.showModal() }, [])
   const save = () => {
     const text = value.trim()
@@ -29,7 +64,7 @@ export function NodeField({ api, field, onClose }: Props) {
     }
     const cmd = (name: string, ...args: unknown[]) => api.execCommand(name, ...args)
     if (field === 'tag') cmd('SET_NODE_TAG', target, text.split(/[,，]/).map(s => s.trim()).filter(Boolean))
-    if (field === 'note') cmd('SET_NODE_NOTE', target, text)
+    if (field === 'note') cmd('SET_NODE_NOTE', target, text ? value : '')
     if (field === 'hyperlink') cmd('SET_NODE_HYPERLINK', target, text)
     if (field === 'formula') cmd('INSERT_FORMULA', text, [target])
     if (field === 'icon' && target) {
@@ -42,13 +77,29 @@ export function NodeField({ api, field, onClose }: Props) {
   }
   return <dialog ref={ref} className={field === 'icon' ? "modal import-dialog icon-dialog" : "modal import-dialog"} onCancel={onClose} onKeyDown={e => e.stopPropagation()}>
     <form onSubmit={e => { e.preventDefault(); save() }}>
-      <header className="modal-header"><h2>{fields[field]}</h2></header>
+      <header className="modal-header"><h2>{fields[field]}</h2>
+        {field === 'note' && <div className="note-switch" role="group" aria-label="备注模式">
+          <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>编辑</button>
+          <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>预览</button>
+        </div>}
+      </header>
+      {field === 'hyperlink' && <MapLinkPicker api={api} maps={maps} mapId={mapId} onChange={setValue} />}
       {field === 'icon' ? <NodeIconPicker icons={icons} onChange={setIcons} /> :
-        <label className="field"><span>{{note:'备注内容', tag:'多个标签用逗号分隔', hyperlink:'链接地址', formula:'LaTeX 表达式'}[field]}</span>
-          <textarea rows={field === 'note' ? 6 : 2} autoFocus value={value} onChange={e => setValue(e.target.value)} />
+        field === 'note' ? <>
+          <textarea className="note-editor" aria-label="备注内容" autoFocus hidden={preview}
+            placeholder={'支持 Markdown\n\n## 重点\n- **概念** 和例子\n- [ ] 待复习'}
+            value={value} onChange={e => setValue(e.target.value)} />
+          {preview && <div className="note-editor note-preview">
+            {value.trim() ? <NoteMarkdown source={value} /> : <span className="muted">还没有备注内容</span>}
+          </div>}
+        </> :
+        <label className="field"><span>{{tag:'多个标签用逗号分隔', hyperlink:'链接地址', formula:'LaTeX 表达式'}[field]}</span>
+          <textarea rows={2} autoFocus value={value} onChange={e => setValue(e.target.value)} />
         </label>}
       {error && <p role="alert">{error}</p>}
-      <footer className="modal-footer"><button type="button" className="btn" onClick={onClose}>取消</button>
+      <footer className="modal-footer">
+        {field === 'note' && <small className="spacer muted">Markdown</small>}
+        <button type="button" className="btn" onClick={onClose}>取消</button>
         <button className="btn primary" disabled={field === 'formula' && !value.trim()}>确定</button></footer>
     </form>
   </dialog>

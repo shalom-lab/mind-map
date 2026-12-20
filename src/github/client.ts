@@ -143,7 +143,7 @@ export async function testConnection(
 
 export async function listMaps(
   settings: GithubSettings,
-): Promise<GithubContentItem[]> {
+): Promise<{ items: GithubContentItem[]; complete: boolean }> {
   const { owner, name } = requireRepo(settings)
   requireToken(settings)
   const folder = normalizeFolder(DEFAULT_FOLDER)
@@ -156,7 +156,7 @@ export async function listMaps(
   if (res.status === 404) {
     const repoRes = await githubFetch(settings, `/repos/${owner}/${name}`)
     if (!repoRes.ok) await parseError(repoRes)
-    return []
+    return { items: [], complete: false }
   }
   if (!res.ok) await parseError(res)
 
@@ -165,9 +165,10 @@ export async function listMaps(
     throw new GithubApiError(422, '路径不是目录')
   }
 
-  return data
+  const items = data
     .filter((item) => item.type === 'file' && item.name.endsWith('.json'))
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+  return { items, complete: data.length < 1000 }
 }
 
 export async function getFile(

@@ -3,6 +3,7 @@ import { FileUp } from 'lucide-react'
 import type { MindMapInstance, RenderNode } from 'simple-mind-map'
 import { markdownBranches } from '../mindmap/importMap'
 import type { MindMapNode } from '../types/map'
+import { titleFromNode } from '../types/map'
 
 type Props = {
   api: MindMapInstance
@@ -25,8 +26,8 @@ function asRichText(nodes: MindMapNode[]): MindMapNode[] {
   const paragraph = document.createElement('p')
   return nodes.map(node => {
     paragraph.textContent = node.data.text
-    const text = paragraph.outerHTML.replace(/\r?\n/g, '</p><p>')
-    return { data: { text, richText: true }, children: node.children?.length ? asRichText(node.children) : [] }
+    const text = node.data.richText ? node.data.text : paragraph.outerHTML.replace(/\r?\n/g, '</p><p>')
+    return { data: { ...node.data, text, richText: true }, children: node.children?.length ? asRichText(node.children) : [] }
   })
 }
 
@@ -120,7 +121,7 @@ export default function MarkdownBranchDialog({ api, target, onClose, onAdded }: 
         onChange={event => { setSource(event.target.value); setError('') }} />
       <div className="branch-summary" role="status">
         {error || parsed.error ? <span className="branch-error">{error || parsed.error}</span> :
-          parsed.branches.length ? <>将添加 {parsed.branches.length} 个分支 · {parsed.branches.slice(0, 3).map(n => n.data.text).join('、')}</> :
+          parsed.branches.length ? <>将添加 {parsed.branches.length} 个分支 · {parsed.branches.slice(0, 3).map(titleFromNode).join('、')}</> :
           '标题和缩进列表会转换为节点层级'}
       </div>
       <footer className="modal-footer">

@@ -157,18 +157,19 @@ code {
 
 .toolbar-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.85rem;
   margin: 1rem 0 1.25rem;
 }
 
 .search {
-  flex: 1;
+  flex: 1 1 210px;
   min-width: 0;
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   color: var(--text);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   padding: 0.55rem 1rem;
   outline: none;
   box-shadow: var(--shadow-sm);
@@ -236,6 +237,20 @@ code {
   gap: 0.25rem;
   padding: 0.35rem 0.5rem 0.5rem;
 }
+
+.toolbar-row select, .map-link-picker select { min-width: 0; max-width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; background: var(--bg-elevated); color: var(--text); font-size: 13px; }
+.toolbar-row select { max-width: 150px; }
+.map-link-picker { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(170px,100%),1fr)); gap: 10px; }
+.map-link-picker .field { min-width: 0; margin-bottom: 0; }
+.star-map { display: grid; place-items: center; padding: 5px; color: var(--text-muted); background: none; border: 0; border-radius: 5px; cursor: pointer; }
+.star-map:hover, .star-map[aria-pressed=true], .favorite-filter[aria-pressed=true] { color: var(--warn); background: var(--warn-soft); }
+.map-tags { display: flex; gap: 5px; padding: 0 1rem 6px; }
+.map-tags button, .map-match { font-size: 12px; color: var(--accent); display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.map-tags button { background: var(--accent-soft); padding: 3px 6px; max-width: 55%; cursor: pointer; border: 0; border-radius: 4px; }
+.shortcuts kbd { border-radius: 4px; background: var(--bg-soft); padding: 2px 7px; font: 12px/1.6 var(--font); }
+.shortcuts .property-row { margin: 6px 0; }
+.header-actions a { text-decoration: none; }
+.mind-canvas [role="checkbox"] { cursor: pointer; }
 
 .empty {
   text-align: center;
@@ -705,7 +720,7 @@ code {
   color: var(--accent);
 }
 .note-card header > svg { flex: none; fill: var(--accent-soft); }
-.note-card strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
+.note-card header strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
 .note-card button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; color: var(--text-muted); border: 0; border-radius: 5px; background: transparent; cursor: pointer; }
 .note-card button:hover { background: var(--bg-soft); color: var(--text); }
 .note-body {
@@ -713,13 +728,39 @@ code {
   padding-right: 9px;
   font-size: 13px;
   line-height: 1.75;
-  white-space: pre-wrap;
+  min-height: 0;
   overflow-wrap: anywhere;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   user-select: text;
 }
+
+.note-switch { display: flex; padding: 3px; border-radius: 7px; background: var(--bg-soft); }
+.note-switch button { padding: 4px 12px; border: 0; border-radius: 5px; color: var(--text-muted); font-size: 12px; background: transparent; cursor: pointer; }
+.note-switch button[aria-pressed=true] { background: var(--bg-elevated); box-shadow: var(--shadow-sm); color: var(--accent); }
+.import-dialog .note-editor { height: clamp(130px, 38dvh, 340px); margin: 4px 0 0; font-size: 14px; line-height: 1.7; resize: none; }
+.import-dialog .note-editor:focus { outline: 2px solid var(--accent-glow); border-color: var(--accent); }
+.note-preview { overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+.note-markdown { overflow-wrap: anywhere; line-height: 1.7; }
+.note-markdown :where(p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6) { margin: 0 0 .6em; }
+.note-markdown :last-child { margin-bottom: 0; }
+.note-markdown :is(h1,h2,h3,h4,h5,h6) { line-height: 1.4; font-weight: 650; font-size: 1.04em; }
+.note-markdown h1 { font-size: 1.22em; }
+.note-markdown h2 { font-size: 1.12em; }
+.note-markdown :is(ul,ol) { padding-left: 1.45em; }
+.note-markdown li + li { margin-top: .2em; }
+.note-markdown li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.35em; }
+.note-markdown input[type=checkbox] { accent-color: var(--accent); vertical-align: middle; margin: 0 3px 2px 0; }
+.note-markdown blockquote { padding: .4em .8em; background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 0 5px 5px 0; }
+.note-markdown a { color: var(--accent); text-underline-offset: 3px; }
+.note-markdown code { font: .92em/1.6 Consolas, monospace; background: var(--bg-soft); border-radius: 4px; padding: .1em .35em; }
+.note-markdown pre { padding: 9px 11px; overflow: auto; background: var(--bg-soft); border-radius: 6px; scrollbar-width: thin; }
+.note-markdown pre code { padding: 0; background: none; white-space: pre; }
+.note-markdown hr { border: 0; border-top: 1px solid var(--border); }
+.note-markdown table { display: block; overflow-x: auto; border-collapse: collapse; font-size: .94em; scrollbar-width: thin; }
+.note-markdown :is(th,td) { padding: 4px 8px; border: 1px solid var(--border); min-width: 4em; }
+.note-markdown th { background: var(--bg-soft); }
 
 .editor-footer {
   display: flex;

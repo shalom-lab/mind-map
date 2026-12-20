@@ -28,6 +28,8 @@ export type MapDocument = {
 
 /** Local-first record in IndexedDB (not a secret). */
 export type LocalMapRecord = MapDocument & {
+  repo: string
+  revision: string
   sha: string | null
   path: string | null
   dirty: boolean

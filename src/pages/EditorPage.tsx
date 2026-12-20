@@ -16,7 +16,9 @@ interface Props {
   onImport: () => void
   onNew: () => void
   onBack: () => void
-  onSave: (doc: MapDocument) => Promise<boolean>
+  maps: LocalMapRecord[]
+  targetUid?: string
+  onSave: () => Promise<boolean>
   onOpenSettings: () => void
   onLocalDraft: (doc: MapDocument, dirty: boolean) => Promise<void>
 }
@@ -33,6 +35,8 @@ function readFullData(api: MindMapInstance): MindMapFullData {
 
 export function EditorPage({
   record,
+  maps,
+  targetUid,
   settings,
   busy,
   onNew,
@@ -50,7 +54,9 @@ export function EditorPage({
   const titleInputRef = useRef<HTMLInputElement | null>(null)
   const [layout, setLayout] = useState(record.mindMap.layout || 'mindMap')
   const [theme, setTheme] = useState(record.mindMap.theme?.template || 'default')
-  const [dirty, setDirty] = useState(record.dirty)
+  const [pending, setPending] = useState(false)
+  const [draftError, setDraftError] = useState('')
+  const changes = useRef(0)
   const [exporting, setExporting] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [format, setFormat] = useState<ExportFormat>('png')
@@ -97,27 +103,45 @@ export function EditorPage({
   }, [record.id])
 
   const flushDraft = useCallback(() => {
+    if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
+    draftTimerRef.current = null
     const doc = currentDoc()
     if (!doc) return pendingWrite.current
-    const key = contentKey(doc)
+    const revision = changes.current
     return enqueue(async () => {
-      if (localKey.current === key) return
-      await onLocalDraft(doc, remoteKey.current !== key)
-      localKey.current = key
+      const key = contentKey(doc)
+      if (localKey.current !== key) {
+        await onLocalDraft(doc, remoteKey.current !== key)
+        localKey.current = key
+      }
+      if (revision === changes.current) {
+        setPending(false)
+        setDraftError('')
+      }
     })
   }, [currentDoc, enqueue, onLocalDraft])
 
+  const showDraftError = useCallback((error: unknown) => {
+    setDraftError(error instanceof Error && error.message.includes('其他页面')
+      ? error.message : '草稿写入失败，请重试或导出备份。')
+  }, [])
+
   const scheduleDraft = useCallback(() => {
-    const doc = currentDoc()
-    if (!doc) return
-    const key = contentKey(doc)
-    setDirty(remoteKey.current !== key)
+    changes.current++
+    setPending(true)
     if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
     draftTimerRef.current = setTimeout(() => {
-      draftTimerRef.current = null
-      void flushDraft().catch(() => setDirty(true))
-    }, 500)
-  }, [currentDoc, flushDraft])
+      void flushDraft().catch(showDraftError)
+    }, 450)
+  }, [flushDraft, showDraftError])
+
+  useEffect(() => {
+    const persist = () => {
+      if (document.hidden && draftTimerRef.current) void flushDraft().catch(showDraftError)
+    }
+    document.addEventListener('visibilitychange', persist)
+    return () => document.removeEventListener('visibilitychange', persist)
+  }, [flushDraft, showDraftError])
 
   const handleReady = useCallback((api: MindMapInstance) => {
     apiRef.current = api
@@ -127,14 +151,21 @@ export function EditorPage({
       remoteKey.current = initialDirty.current ? null : localKey.current
     }
     setCanvasApi(api)
-  }, [currentDoc])
+    if (targetUid) {
+      const locate = () => {
+        api.off('node_tree_render_end', locate)
+        api.execCommand('GO_TARGET_NODE', targetUid)
+      }
+      if (api.renderer.root) locate()
+      else api.on('node_tree_render_end', locate)
+    }
+  }, [currentDoc, targetUid])
 
   const commitTitle = () => {
     const next = titleDraft.trim() || '未命名导图'
     if (next !== title) {
       titleRef.current = next
       setTitle(next)
-      setDirty(true)
       scheduleDraft()
     }
     setEditingTitle(false)
@@ -157,26 +188,21 @@ export function EditorPage({
   }
 
   const handleSave = async () => {
-    const doc = currentDoc()
-    if (!doc) return
-    if (draftTimerRef.current) {
-      clearTimeout(draftTimerRef.current)
-      draftTimerRef.current = null
+    try {
+      await flushDraft()
+    } catch (error) {
+      showDraftError(error)
+      return
     }
     await enqueue(async () => {
-      const synced = await onSave(doc)
-      localKey.current = contentKey(doc)
-      remoteKey.current = synced ? localKey.current : null
-      const latest = currentDoc()
-      setDirty(!latest || remoteKey.current !== contentKey(latest))
-    }).catch(() => setDirty(true))
+      const synced = await onSave()
+      if (synced) remoteKey.current = localKey.current
+    }).catch(() => { /* The workspace reports remote errors and retains the local draft. */ })
   }
 
   const leaveEditor = async (next: () => void) => {
-    if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
-    draftTimerRef.current = null
     try { await flushDraft() }
-    catch { window.alert('本地草稿保存失败，请先导出备份。'); return }
+    catch (error) { showDraftError(error); return }
     next()
   }
 
@@ -236,13 +262,11 @@ export function EditorPage({
               {title || '未命名导图'}
             </button>
           )}
-          {dirty ? (
-            <span className="badge warn">未保存</span>
-          ) : configured && record.path ? (
-            <span className="badge ok">已同步</span>
-          ) : (
-            <span className="badge">本地</span>
-          )}
+          {draftError ? <span className="badge warn">保存失败</span>
+            : pending ? <span className="badge">保存草稿中…</span>
+            : !configured ? <span className="badge">已存本机</span>
+            : record.dirty || !record.sha ? <span className="badge warn">已存本机 · 待同步</span>
+            : <span className="badge ok">已同步</span>}
         </div>
 
         <div className="editor-actions">
@@ -254,7 +278,7 @@ export function EditorPage({
             setExportOpen(true)
           }}>导出…</button>
 
-          <button type="button" className="btn" onClick={onOpenSettings}>
+          <button type="button" className="btn" disabled={busy} onClick={() => void leaveEditor(onOpenSettings)}>
             <span className="ui-emoji" aria-hidden="true">⚙️</span>设置
           </button>
           <button
@@ -268,17 +292,12 @@ export function EditorPage({
         </div>
       </header>
 
-      {!configured && (
-        <div className="banner warn editor-banner">
-          未配置数据仓库，保存只会写入本机 IndexedDB。
-          <button type="button" className="linkish" onClick={onOpenSettings}>
-            去设置
-          </button>
-        </div>
-      )}
+      {draftError && <div className="banner error" role="alert">{draftError}
+        <button className="linkish" onClick={() => void flushDraft().catch(showDraftError)}>重试</button>
+      </div>}
 
       <div className="canvas">
-        <EditorTools onChange={scheduleDraft} api={canvasApi} layout={layout} theme={theme} onLayout={handleLayout} onTheme={handleTheme} />
+        <EditorTools maps={maps} mapId={record.id} onChange={scheduleDraft} api={canvasApi} layout={layout} theme={theme} onLayout={handleLayout} onTheme={handleTheme} />
         <MindMapCanvas
           sceneKey={record.id}
           data={record.mindMap}

@@ -71,3 +71,7 @@ export function clearSettings(): void {
 export function isConfigured(settings: GithubSettings): boolean {
   return isValidSettings(settings)
 }
+
+export function repositoryKey(settings: GithubSettings): string {
+  return isConfigured(settings) ? settings.repo.trim().toLowerCase() : ''
+}
