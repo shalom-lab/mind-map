@@ -165,6 +165,11 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
         <EditorPage {...common} key={active.id} record={active} maps={maps} targetUid={targetUid}
           busy={saving} onSave={handleSave} onLocalDraft={saveDraft}
           onBack={() => {
+            const latest = editing.current
+            if (latest) {
+              setMaps(previous => [latest, ...previous.filter(item => item.id !== latest.id)]
+                .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))
+            }
             editing.current = null
             setActive(null)
             if (location.hash) history.replaceState(null, '', location.pathname + location.search)
