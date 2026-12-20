@@ -1,5 +1,6 @@
 import type { LocalMapRecord, MindMapNode } from '../types/map'
 import { titleFromNode } from '../types/map'
+import { tagNames } from './catalog'
 
 export type Topic = {
   map: string
@@ -22,7 +23,7 @@ export function topicsIn(root: MindMapNode, map: string, mapName: string) {
     const children = node.children ?? []
     topics.push({
       map, mapName, uid: String(uid ?? ''), title, path, note: String(note ?? ''), url: String(hyperlink ?? ''),
-      tags: Array.isArray(tag) ? tag.filter(t => typeof t === 'string') : [],
+      tags: tagNames(tag),
       links: Array.isArray(associativeLineTargets) ? associativeLineTargets.map(String) : [],
       children: children.map(titleFromNode),
     })

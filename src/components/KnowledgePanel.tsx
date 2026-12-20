@@ -9,20 +9,21 @@ type Props = {
   api: MindMapInstance
   maps: LocalMapRecord[]
   mapId: string
+  storageKey: string
   uid: unknown
   edit?: () => void
   jump?: (uid: string) => void
 }
 
-export function KnowledgePanel({ api, maps, mapId, uid, edit, jump }: Props) {
+export function KnowledgePanel({ api, maps, mapId, storageKey, uid, edit, jump }: Props) {
   const [mode, setMode] = useState('详情')
   const [version, setVersion] = useState(0)
   const [reference, setReference] = useState('')
   const [answer, setAnswer] = useState(false)
   const [card, setCard] = useState(0)
   const [reviewOnly, setReviewOnly] = useState(false)
-  const [marks, setMarks] = usePreference<Record<string, string>>('study:' + mapId, {})
-  const [stars, setStars] = usePreference<string[]>('bookmarks:' + mapId, [])
+  const [marks, setMarks] = usePreference<Record<string, string>>('study:' + storageKey, {})
+  const [stars, setStars] = usePreference<string[]>('bookmarks:' + storageKey, [])
   useEffect(() => {
     const refresh = () => setVersion(v => v + 1)
     api.on('data_change', refresh)

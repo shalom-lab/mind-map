@@ -1,9 +1,68 @@
-import type { MindMapInstance } from 'simple-mind-map'
+import type { MindMapInstance, RenderNode } from 'simple-mind-map'
 import type { LocalMapRecord, MindMapFullData, MindMapNode } from '../types/map'
 import { readPreference, writePreference } from '../preferences'
 
 export function mapKey(record: LocalMapRecord) {
   return record.repo + ':' + record.id
+}
+
+export function bindReadingEmphasis(api: MindMapInstance) {
+  let nodes: { element: SVGElement; branch: RenderNode; depth: number }[] = []
+  let active: RenderNode | null = null
+  let far = api.view.scale < 0.6
+  let timer = 0
+  function paint() {
+    for (const { element, branch, depth } of nodes) {
+      element.classList.toggle('read-muted', !!active && branch !== active)
+      element.classList.toggle('read-secondary', !active && far && depth > 1)
+    }
+  }
+  function clear() {
+    window.clearTimeout(timer)
+    for (const { element } of nodes) element.classList.remove('read-secondary', 'read-muted')
+    nodes = []
+    active = null
+  }
+  function refresh() {
+    clear()
+    function collect(node: RenderNode, branch: RenderNode) {
+      if (node.group) nodes.push({ element: node.group.node, branch, depth: node.layerIndex })
+      for (const child of node.children) collect(child, branch)
+    }
+    for (const child of api.renderer.root?.children ?? []) collect(child, child)
+    paint()
+  }
+  function enter(target: unknown) {
+    if (!window.matchMedia('(hover:hover)').matches) return
+    let branch = target as RenderNode
+    while (branch.parent && !branch.parent.isRoot) branch = branch.parent
+    window.clearTimeout(timer)
+    if (active === branch) return
+    timer = window.setTimeout(() => {
+      active = branch.isRoot ? null : branch
+      paint()
+    }, 130)
+  }
+  function leave() {
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => { active = null; paint() }, 120)
+  }
+  function zoom(value: unknown) {
+    const next = Number(value) < 0.6
+    if (far !== next) { far = next; paint() }
+  }
+  refresh()
+  api.on('node_tree_render_end', refresh)
+  api.on('node_mouseenter', enter)
+  api.on('node_mouseleave', leave)
+  api.on('scale', zoom)
+  return () => {
+    clear()
+    api.off('node_tree_render_end', refresh)
+    api.off('node_mouseenter', enter)
+    api.off('node_mouseleave', leave)
+    api.off('scale', zoom)
+  }
 }
 
 export function findPath(node: MindMapNode, uid: string): MindMapNode[] {

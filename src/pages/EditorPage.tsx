@@ -1,6 +1,6 @@
 import { withoutCustomBackground } from '../mindmap/themes'
 import { BookOpen, History, Search, ChevronRight, Pencil } from 'lucide-react'
-import { mapKey, initialScene, rememberPosition, rememberPreview, findPath, mergeBranch } from '../mindmap/reading'
+import { mapKey, initialScene, rememberPosition, rememberPreview, findPath, mergeBranch, bindReadingEmphasis } from '../mindmap/reading'
 import { usePreference } from '../preferences'
 import { VersionDialog } from '../components/VersionDialog'
 import { CommandDialog } from '../components/CommandDialog'
@@ -245,6 +245,10 @@ export function EditorPage({
     return () => window.clearTimeout(timer)
   }, [configured, autoSync, busy, pending, draftError, record.revision, record.dirty])
 
+  useEffect(() => {
+    if (reading && canvasApi) return bindReadingEmphasis(canvasApi)
+  }, [reading, canvasApi])
+
   const focusPath = focus ? findPath(fullScene.current.root, focus) : []
   async function changeFocus(uid: string) {
     if (!canvasApi || uid === focus) return
@@ -428,15 +432,16 @@ export function EditorPage({
       </div>}
 
       <div className="canvas">
-        {!reading && <EditorTools maps={maps} mapId={record.id} onChange={scheduleDraft} api={canvasApi} layout={layout} theme={theme}
+        {!reading && <EditorTools maps={maps} mapId={record.id} storageKey={positionKey} onChange={scheduleDraft} api={canvasApi} layout={layout} theme={theme}
           onFocus={uid => void changeFocus(uid)} onLayout={handleLayout} onTheme={handleTheme} />}
         {reading && details && canvasApi && <aside className="map-panel reading-panel">
           <header><strong>详情</strong><button onClick={() => setDetails(false)}>×</button></header>
-          <div className="drawer-body"><KnowledgePanel api={canvasApi} maps={maps} mapId={record.id} uid={selectedUid} jump={setSelectedUid} /></div>
+          <div className="drawer-body"><KnowledgePanel api={canvasApi} maps={maps} mapId={record.id} storageKey={positionKey} uid={selectedUid} jump={setSelectedUid} /></div>
         </aside>}
         <MindMapCanvas
           key={focus}
           sceneKey={record.id}
+          locateOnOpen={!!targetUid && !opened.current}
           data={scene}
           onReady={handleReady}
           onChange={reading ? () => {} : scheduleDraft}

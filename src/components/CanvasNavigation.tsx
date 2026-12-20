@@ -4,6 +4,7 @@ import { Shrink, Expand, Keyboard, LocateFixed, Minus, Plus, Presentation, Map a
 import type { MindMapNode } from '../types/map'
 
 const shortcuts = [
+  ['搜索命令和节点', 'Ctrl / ⌘ + K'],
   ['添加子节点', 'Tab'], ['添加同级节点', 'Enter'], ['插入父节点', 'Shift + Tab'],
   ['展开或收起', '/'], ['上移或下移', 'Ctrl + ↑ / ↓'], ['添加概要', 'Ctrl + G'],
   ['仅删除当前节点', 'Shift + Backspace'], ['回到中心', 'Ctrl + Enter'],
@@ -93,6 +94,7 @@ export function CanvasNavigation({ api, reading }: { api: MindMapInstance; readi
   const [error,setError] = useState('')
   useEffect(() => {
     const zoom = (v: unknown) => setScale(Number(v))
+    setScale(api.view.scale)
     const results = (data: unknown) => setInfo(data as typeof info)
     const fullscreen = () => setFull(!!document.fullscreenElement)
     api.on('scale',zoom); api.on('search_info_change',results)

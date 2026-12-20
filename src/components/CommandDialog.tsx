@@ -44,7 +44,7 @@ export function CommandDialog({ api, reading, toggleReading, close, focus, histo
   if (term) {
     for (const node of nodes) {
       if (!node.uid || !node.search.includes(term)) continue
-      matches.push({ name: node.title, type: '节点', run: () => api.execCommand('GO_TARGET_NODE', node.uid) })
+      matches.push({ name: node.title, type: node.path || '中心主题', run: () => api.execCommand('GO_TARGET_NODE', node.uid) })
       if (matches.length >= 60) break
     }
   }
@@ -59,7 +59,11 @@ export function CommandDialog({ api, reading, toggleReading, close, focus, histo
     onKeyDown={event => {
       event.stopPropagation()
       if (event.nativeEvent.isComposing || !matches.length) return
-      if (event.key === 'Enter' && event.target instanceof HTMLInputElement) run(index)
+      if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+        // Enter must not also click the first focused button of a newly opened dialog.
+        event.preventDefault()
+        run(index)
+      }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         setIndex((index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length)

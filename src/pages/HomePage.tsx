@@ -187,7 +187,7 @@ export function HomePage({
               >
                 <MapPreview root={item.mindMap.root} record={item} />
                 <strong className="map-title">{item.title || '未命名导图'}</strong>
-                {hit && <span className="map-match">定位到 · {hit.title}</span>}
+                {hit && <span className="map-match" title={hit.path}>定位到 · {hit.title}</span>}
                 <span className="map-meta">{formatTime(item.updatedAt)}</span>
               </button>
               {!!tags.length && <div className="map-tags">{tags.slice(0, 3).map(name =>

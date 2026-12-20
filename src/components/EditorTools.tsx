@@ -19,6 +19,7 @@ const MarkdownBranchDialog = lazy(() => import('./MarkdownBranchDialog'))
 type Props = {
   maps: LocalMapRecord[]
   mapId: string
+  storageKey: string
   onFocus: (uid: string) => void
   api: MindMapInstance | null
   layout: string
@@ -53,7 +54,7 @@ const nodeCommands = [
   ['清除节点样式', 'REMOVE_CUSTOM_STYLES'],
 ]
 
-export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, maps, mapId, onFocus }: Props) {
+export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, maps, mapId, storageKey, onFocus }: Props) {
   const [boxSelect, setBoxSelect] = useState(false)
   const [extra, setExtra] = useState(false)
   const [drawerWidth, saveDrawerWidth] = usePreference('drawerWidth', 292)
@@ -278,7 +279,7 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, m
       <header><strong>{panel}</strong>
       <button aria-label="关闭面板" onClick={() => setPanel(null)}><X size={16} /></button></header>
       <div className="drawer-body" key={panel}>
-      {panel === '详情' && api && <KnowledgePanel api={api} maps={maps} mapId={mapId} uid={activeUid}
+      {panel === '详情' && api && <KnowledgePanel api={api} maps={maps} mapId={mapId} storageKey={storageKey} uid={activeUid}
         edit={() => {
           if (!activeNode) api.renderer.root?.active()
           setField('note')

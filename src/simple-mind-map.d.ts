@@ -2,6 +2,10 @@ declare module 'simple-mind-map' {
   export type MindMapOptions = Record<string, unknown>
 
   export interface RenderNode {
+    parent: RenderNode | null
+    children: RenderNode[]
+    group: { node: SVGElement } | null
+    layerIndex: number
     isRoot: boolean
     isGeneralization: boolean
     active(): void

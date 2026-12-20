@@ -9,11 +9,12 @@ interface Props {
   data: MindMapFullData
   /** Remount the canvas when this changes (opening a different map). */
   sceneKey: string
+  locateOnOpen: boolean
   onReady: (api: MindMapInstance) => void
   onChange: () => void
 }
 
-export function MindMapCanvas({ data, sceneKey, onReady, onChange }: Props) {
+export function MindMapCanvas({ data, sceneKey, locateOnOpen, onReady, onChange }: Props) {
   const elRef = useRef<HTMLDivElement | null>(null)
   const apiRef = useRef<MindMapInstance | null>(null)
   const onReadyRef = useRef(onReady)
@@ -91,8 +92,22 @@ export function MindMapCanvas({ data, sceneKey, onReady, onChange }: Props) {
     }
     api.on('data_change', handleChange)
 
+    const compact = window.matchMedia('(max-width: 720px)')
+    let small = compact.matches
+    let fitOnOpen = small && !dataRef.current.view && !locateOnOpen
+    const fitIfNeeded = () => {
+      if (!fitOnOpen || !api.renderer.root?.group || !el.clientWidth) return
+      fitOnOpen = false
+      api.view.fit()
+    }
+    api.on('node_tree_render_end', fitIfNeeded)
     const ro = new ResizeObserver(() => {
       api.resize()
+      if (small !== compact.matches) {
+        small = compact.matches
+        fitOnOpen = true
+      }
+      fitIfNeeded()
     })
     ro.observe(el)
 
@@ -107,6 +122,7 @@ export function MindMapCanvas({ data, sceneKey, onReady, onChange }: Props) {
       unbindPan()
       el.removeEventListener('click', jump, true)
       ro.disconnect()
+      api.off('node_tree_render_end', fitIfNeeded)
       api.off('data_change', handleChange)
       api.destroy()
       if (apiRef.current === api) apiRef.current = null
