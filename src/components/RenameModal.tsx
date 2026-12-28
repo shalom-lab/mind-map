@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 interface Props {
-  open: boolean
   title: string
   defaultName: string
   busy?: boolean
@@ -10,7 +9,6 @@ interface Props {
 }
 
 export function RenameModal({
-  open,
   title,
   defaultName,
   busy = false,
@@ -19,11 +17,8 @@ export function RenameModal({
 }: Props) {
   const [name, setName] = useState(defaultName)
 
-  useEffect(() => {
-    if (open) setName(defaultName)
-  }, [open, defaultName])
-
-  if (!open) return null
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => { dialog.current?.showModal() }, [])
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -33,42 +28,41 @@ export function RenameModal({
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal narrow" onClick={(e) => e.stopPropagation()}>
-        <header className="modal-header">
-          <h2>{title}</h2>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onClose}
-            aria-label="关闭"
+    <dialog ref={dialog} className="modal narrow import-dialog" aria-labelledby="rename-title"
+      onCancel={event => { if (busy) event.preventDefault(); else onClose() }}>
+      <header className="modal-header">
+        <h2 id="rename-title">{title}</h2>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={onClose}
+          aria-label="关闭"
+          disabled={busy}
+        >
+          ×
+        </button>
+      </header>
+      <form onSubmit={submit}>
+        <label className="field">
+          <span>标题</span>
+          <input
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="未命名导图"
             disabled={busy}
-          >
-            ×
+          />
+        </label>
+        <footer className="modal-footer">
+          <div className="spacer" />
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+            取消
           </button>
-        </header>
-        <form onSubmit={submit}>
-          <label className="field">
-            <span>标题</span>
-            <input
-              autoFocus
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="未命名导图"
-              disabled={busy}
-            />
-          </label>
-          <footer className="modal-footer">
-            <div className="spacer" />
-            <button type="button" className="btn" onClick={onClose} disabled={busy}>
-              取消
-            </button>
-            <button type="submit" className="btn primary" disabled={busy}>
-              {busy ? '保存中…' : '确定'}
-            </button>
-          </footer>
-        </form>
-      </div>
-    </div>
+          <button type="submit" className="btn primary" disabled={busy}>
+            {busy ? '保存中…' : '确定'}
+          </button>
+        </footer>
+      </form>
+    </dialog>
   )
 }

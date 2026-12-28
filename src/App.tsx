@@ -4,12 +4,12 @@ import { SettingsModal } from './components/SettingsModal'
 import { TemplateDialog } from './components/TemplateDialog'
 import { VersionDialog } from './components/VersionDialog'
 import { readPreference, writePreference } from './preferences'
-import { attachLocalDrafts, loadLocal } from './draft/storage'
-import { createLocalMap, deleteMap, listVisibleMaps, publishMap, refreshMaps, renameMap, saveMapLocal } from './draft/sync'
+import { attachLocalDrafts, loadLocal, replaceLocal } from './draft/storage'
+import { createLocalMap, deleteMap, listVisibleMaps, uploadMap, refreshMaps, renameMap, saveMapLocal } from './draft/sync'
 import { loadSettings, repositoryKey } from './github/storage'
 import { friendlyGithubError, type GithubSettings } from './github/types'
 import { HomePage } from './pages/HomePage'
-import type { LocalMapRecord, MapDocument } from './types/map'
+import { contentKey, type LocalMapRecord, type MapDocument } from './types/map'
 
 const EditorPage = lazy(() => import('./pages/EditorPage').then(module => ({ default: module.EditorPage })))
 type Toast = { kind: 'info' | 'error'; text: string }
@@ -19,7 +19,12 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   return <div className="app">
     <Workspace key={repositoryKey(settings)} settings={settings} onSettings={() => setSettingsOpen(true)} />
-    {settingsOpen && <SettingsModal initial={settings} onClose={() => setSettingsOpen(false)} onSaved={setSettings} />}
+    {settingsOpen && <SettingsModal initial={settings} onClose={() => setSettingsOpen(false)} onSaved={next => {
+      if (repositoryKey(settings) && repositoryKey(settings) !== repositoryKey(next)) {
+        history.replaceState(null, '', location.pathname + location.search)
+      }
+      setSettings(next)
+    }} />}
   </div>
 }
 
@@ -67,14 +72,21 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
     }
   }, [settings, repo, notify, reloadLocal, report])
 
-  function open(record: LocalMapRecord, uid?: string) {
+  const open = useCallback((record: LocalMapRecord, uid?: string) => {
     const recentKey = 'recent:' + repo
     const recent = readPreference<string[]>(recentKey, [])
     writePreference(recentKey, [record.id, ...recent.filter(id => id !== record.id)].slice(0, 30))
     editing.current = record
     setTargetUid(uid)
     setActive(record)
-  }
+    // Restore the document on refresh. A search hit is a one-time navigation target.
+    history.replaceState(null, '', '#' + new URLSearchParams({ map: record.id }))
+  }, [repo])
+
+  const activeTitle = active?.title
+  useEffect(() => {
+    document.title = activeTitle ? activeTitle + ' · 思维导图' : '思维导图 · mind-map'
+  }, [activeTitle])
 
   useEffect(() => {
     let cancelled = false
@@ -84,14 +96,17 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
       await reloadLocal()
       if (cancelled) return
       setBootDone(true)
-      if (repo) await sync(true)
       const link = new URLSearchParams(location.hash.slice(1))
       const id = link.get('map')
-      if (!id || editing.current || cancelled) return
+      if (repo) await sync(true)
+      if (!id || editing.current || cancelled || !location.hash) return
       const record = await loadLocal(repo, id)
-      if (cancelled || editing.current) return
+      if (cancelled || editing.current || !location.hash) return
       if (record && !record.deleted) open(record, link.get('node') || undefined)
-      else notify('当前数据仓中找不到关联的导图。', 'error')
+      else {
+        history.replaceState(null, '', location.pathname + location.search)
+        notify('当前数据仓中找不到关联的导图。', 'error')
+      }
     }
     void boot().catch(error => {
       if (!cancelled) {
@@ -100,7 +115,7 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
       }
     })
     return () => { cancelled = true }
-  }, [repo, sync, reloadLocal, notify, report])
+  }, [repo, sync, reloadLocal, notify, report, open])
 
   async function handleOpen(id: string, uid?: string) {
     const record = await loadLocal(repo, id)
@@ -112,9 +127,7 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
     open(record, uid)
   }
 
-  async function handleRename(id: string, title: string) {
-    const record = maps.find(item => item.id === id)
-    if (!record) return
+  async function handleRename(record: LocalMapRecord, title: string) {
     try {
       await renameMap(record, title, settings)
       notify(repo ? '已重命名并同步' : '已在本机重命名')
@@ -125,9 +138,7 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
     }
   }
 
-  async function handleDelete(id: string) {
-    const record = maps.find(item => item.id === id)
-    if (!record) return
+  async function handleDelete(record: LocalMapRecord) {
     try {
       notify(await deleteMap(record, settings))
     } catch (error) {
@@ -145,16 +156,27 @@ function Workspace({ settings, onSettings }: { settings: GithubSettings; onSetti
     setActive(record)
   }, [])
 
-  async function handleSave(automatic = false) {
+  async function handleSave(automatic: boolean, commit: (write: () => Promise<void>) => Promise<void>) {
     const local = editing.current
-    if (!local) return false
+    if (!local) return
     setSaving(true)
     try {
-      const record = await publishMap(local, settings)
-      editing.current = record
-      setActive(record)
-      if (!automatic) notify(repo ? '已同步到数据仓' : '已保存到本机')
-      return !!repo
+      const uploaded = await uploadMap(local, settings)
+      if (uploaded) {
+        // Keep draft writes running during the PUT. Only serialize its acknowledgement.
+        await commit(async () => {
+          const latest = editing.current
+          if (!latest || latest.id !== local.id) throw new Error('当前导图已切换。')
+          const dirty = latest !== local && contentKey(latest) !== contentKey(local)
+          const record = await replaceLocal(latest, { ...latest, ...uploaded, dirty })
+          editing.current = record
+          setActive(record)
+        })
+      }
+      if (!automatic) {
+        if (!repo) notify('已保存到本机')
+        else notify(editing.current?.dirty ? '已同步上次保存的版本，新修改待同步' : '已同步到数据仓')
+      }
     } catch (error) {
       notify('已保留本机草稿。' + friendlyGithubError(error), 'error')
       throw error

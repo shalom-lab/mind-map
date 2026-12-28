@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { testConnection } from '../github/client'
 import {
   clearSettings,
@@ -22,6 +23,8 @@ interface Props {
 }
 
 export function SettingsModal({ initial, onClose, onSaved }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => { dialog.current?.showModal() }, [])
   const [tokenInput, setTokenInput] = useState('')
   const [repoInput, setRepoInput] = useState(initial.repo)
   const [saved, setSaved] = useState<GithubSettings>(initial)
@@ -78,33 +81,40 @@ export function SettingsModal({ initial, onClose, onSaved }: Props) {
 
   const doClear = () => {
     setClearConfirmOpen(false)
-    clearSettings()
+    if (!clearSettings()) {
+      setErr('无法清除设置，请检查浏览器的存储权限。')
+      setMsg(null)
+      return
+    }
     const empty = { ...DEFAULT_SETTINGS }
     setSaved(empty)
     setTokenInput('')
     setRepoInput('')
+    setAutomatic(false)
     onSaved(empty)
     setMsg('已清除本地设置')
     setErr(null)
   }
 
   return (
-    <div className="modal-backdrop" onClick={() => { if (!busy) onClose() }}>
-      <form className="modal settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={e => e.stopPropagation()} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape' && !busy) onClose() }} onSubmit={e => { e.preventDefault(); if (!busy) void handleSave() }}>
+    <dialog ref={dialog} className="modal import-dialog settings-card" aria-labelledby="settings-title"
+      onKeyDown={event => event.stopPropagation()}
+      onCancel={event => { if (busy) event.preventDefault(); else onClose() }}>
+      <form onSubmit={e => { e.preventDefault(); if (!busy) void handleSave() }}>
         <header className="modal-header">
-          <h2 id="settings-title"><span aria-hidden="true">⚙️</span> GitHub 同步</h2>
+          <h2 id="settings-title">GitHub 同步</h2>
           <button
             type="button"
             className="icon-btn"
             onClick={onClose}
             aria-label="关闭" disabled={busy}
           >
-            ×
+            <X size={18} />
           </button>
         </header>
 
         <label className="field">
-          <span><i className="ui-emoji" aria-hidden="true">📁</i>数据仓库</span>
+          <span>数据仓库</span>
           <input autoFocus disabled={busy}
             placeholder={DEFAULT_REPO_HINT}
             spellCheck={false}
@@ -118,7 +128,7 @@ export function SettingsModal({ initial, onClose, onSaved }: Props) {
         </label>
 
         <label className="field">
-          <span><i className="ui-emoji" aria-hidden="true">🔑</i>访问令牌</span>
+          <span>访问令牌</span>
           <input type="password" disabled={busy} autoComplete="off" spellCheck={false}
             placeholder={saved.token ? '已保存 · 输入新令牌可替换' : '输入 GitHub 个人访问令牌'}
             value={tokenInput}
@@ -162,8 +172,8 @@ export function SettingsModal({ initial, onClose, onSaved }: Props) {
         onCancel={() => setClearConfirmOpen(false)}
         onConfirm={doClear}
       >
-        <p>确定清除本地 PAT 与仓库设置？此操作不会影响 GitHub 上的文件，也不会删除本机草稿。</p>
+        <p>确定清除仓库和访问令牌？重新连接此仓库后，可再次查看它的本机草稿。</p>
       </ConfirmDialog>
-    </div>
+    </dialog>
   )
 }

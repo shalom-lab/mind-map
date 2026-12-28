@@ -49,23 +49,32 @@ export function saveSettings(settings: GithubSettings): boolean {
   if (!isValidSettings({ token, repo })) {
     return false
   }
+  return updateSettings(repo, token)
+}
+
+// Keep the flat keys paired if storage runs out of space on the second write.
+function updateSettings(repo: string | null, token: string | null) {
+  function write(key: string, value: string | null) {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  }
   try {
-    localStorage.setItem(KEY_TOKEN, token)
-    localStorage.setItem(KEY_REPO, repo)
+    const previousRepo = localStorage.getItem(KEY_REPO)
+    write(KEY_REPO, repo)
+    try {
+      write(KEY_TOKEN, token)
+    } catch {
+      write(KEY_REPO, previousRepo)
+      return false
+    }
     return true
   } catch {
     return false
   }
 }
 
-/** clear = removeItem for both keys. */
-export function clearSettings(): void {
-  try {
-    localStorage.removeItem(KEY_TOKEN)
-    localStorage.removeItem(KEY_REPO)
-  } catch {
-    // ignore
-  }
+export function clearSettings() {
+  return updateSettings(null, null)
 }
 
 export function isConfigured(settings: GithubSettings): boolean {

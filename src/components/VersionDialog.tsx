@@ -18,13 +18,12 @@ export function VersionDialog({ record, settings, onClose, restore }: Props) {
   const [local, setLocal] = useState<Version[]>([])
   const [remote, setRemote] = useState<Awaited<ReturnType<typeof fileHistory>>>([])
   const [cloud, setCloud] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [recovering, setRecovering] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
     ref.current?.showModal()
     let stale = false
-    setBusy(true)
-    setError('')
     async function load() {
       if (cloud && record?.path) {
         const rows = await fileHistory(settings, record.path)
@@ -35,12 +34,20 @@ export function VersionDialog({ record, settings, onClose, restore }: Props) {
       }
     }
     void load().catch(e => { if (!stale) setError(friendlyGithubError(e)) })
-      .finally(() => { if (!stale) setBusy(false) })
+      .finally(() => { if (!stale) setLoading(false) })
     return () => { stale = true }
   }, [record, settings, cloud])
 
+  function switchSource(next: boolean) {
+    if (cloud === next) return
+    setError('')
+    setLoading(true)
+    setCloud(next)
+  }
+
   async function recover(version: Version | string) {
-    setBusy(true)
+    setRecovering(true)
+    setError('')
     try {
       const doc = typeof version === 'string'
         ? parseMapDocument((await getFile(settings, record!.path!, version)).text)
@@ -48,21 +55,22 @@ export function VersionDialog({ record, settings, onClose, restore }: Props) {
       await restore(doc)
     } catch (e) {
       setError(friendlyGithubError(e))
-    } finally { setBusy(false) }
+    } finally { setRecovering(false) }
   }
 
   const entries = cloud ? remote.map(item => ({ id: item.sha, name: item.message, date: item.date, value: item.sha }))
     : local.map(item => ({ id: item.revision, name: item.title, date: item.updatedAt, value: item }))
-  return <dialog ref={ref} className="modal import-dialog version-dialog" onCancel={onClose}
+  return <dialog ref={ref} className="modal import-dialog version-dialog"
+    onCancel={event => { if (recovering) event.preventDefault(); else onClose() }}
     aria-label={record ? '历史版本' : '最近删除'} onKeyDown={e => e.stopPropagation()}>
     <header className="modal-header"><h2>{record ? '历史版本' : '最近删除'}</h2>
-      <button className="icon-btn" aria-label="关闭历史" onClick={onClose}><X size={16} /></button></header>
+      <button className="icon-btn" disabled={recovering} aria-label="关闭历史" onClick={onClose}><X size={16} /></button></header>
     {record?.path && <div className="switch-row">
-      <button aria-pressed={!cloud} onClick={() => setCloud(false)}>本机</button>
-      <button aria-pressed={cloud} onClick={() => setCloud(true)}>GitHub</button>
+      <button disabled={recovering} aria-pressed={!cloud} onClick={() => switchSource(false)}>本机</button>
+      <button disabled={recovering} aria-pressed={cloud} onClick={() => switchSource(true)}>GitHub</button>
     </div>}
     {error && <p role="alert">{error}</p>}
-    {busy ? <p className="small-empty">正在读取…</p> : entries.length ? entries.map(item =>
+    {loading || recovering ? <p className="small-empty">{recovering ? '正在恢复副本…' : '正在读取…'}</p> : entries.length ? entries.map(item =>
       <div className="version-item" key={item.id}>
         <div><strong>{item.name}</strong><small>{new Date(item.date).toLocaleString('zh-CN')}</small></div>
         <button className="btn" onClick={() => void recover(item.value)}>恢复为副本</button>

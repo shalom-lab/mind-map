@@ -25,6 +25,7 @@ declare module 'simple-mind-map' {
     emit(event: string, ...args: unknown[]): void
     select: { hasSelectRange(): boolean }
     renderer: {
+      textEdit: { hideEditTextBox(): void }
       beingCopyData: unknown[] | null
       activeNodeList: RenderNode[]
       root: RenderNode | null

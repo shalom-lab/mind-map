@@ -6,6 +6,7 @@ export type Topic = {
   map: string
   mapName: string
   uid: string
+  parentUid?: string
   title: string
   path: string[]
   note: string
@@ -17,17 +18,17 @@ export type Topic = {
 
 export function topicsIn(root: MindMapNode, map: string, mapName: string) {
   const topics: Topic[] = []
-  function visit(node: MindMapNode, path: string[]) {
+  function visit(node: MindMapNode, path: string[], parentUid?: string) {
     const { uid, note, hyperlink, tag, associativeLineTargets } = node.data
     const title = titleFromNode(node) || '空白节点'
     const children = node.children ?? []
     topics.push({
-      map, mapName, uid: String(uid ?? ''), title, path, note: String(note ?? ''), url: String(hyperlink ?? ''),
+      map, mapName, uid: String(uid ?? ''), parentUid, title, path, note: String(note ?? ''), url: String(hyperlink ?? ''),
       tags: tagNames(tag),
       links: Array.isArray(associativeLineTargets) ? associativeLineTargets.map(String) : [],
       children: children.map(titleFromNode),
     })
-    for (const child of children) visit(child, [...path, title])
+    for (const child of children) visit(child, [...path, title], String(uid ?? ''))
   }
   visit(root, [])
   return topics

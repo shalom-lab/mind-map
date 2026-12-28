@@ -1,7 +1,7 @@
 import { deleteFile, getFile, listMaps, mapPath, putFile } from '../github/client'
 import { repositoryKey } from '../github/storage'
 import { friendlyGithubError, type GithubSettings } from '../github/types'
-import { contentKey, createDocument, type LocalMapRecord, type MapDocument, type MindMapFullData } from '../types/map'
+import { contentKey, createDocument, type LocalMapRecord, type MapDocument, type MindMapFullData, type MindMapNode } from '../types/map'
 import { loadAllLocal, parseMapDocument, removeLocal, replaceLocal, serializeDocument } from './storage'
 
 export async function listVisibleMaps(repo: string) {
@@ -17,6 +17,12 @@ export function createLocalMap(repo: string, title = '未命名导图', data?: M
   const doc = createDocument(title)
   if (data) doc.mindMap = data
   else doc.mindMap.theme = { template: 'studio-iris', config: {} }
+  // Search and bookmarks need stable IDs even if the map is closed without an edit.
+  function assignIds(node: MindMapNode) {
+    if (!node.data.uid) node.data.uid = crypto.randomUUID()
+    node.children?.forEach(assignIds)
+  }
+  assignIds(doc.mindMap.root)
   return replaceLocal(undefined, draft(repo, doc))
 }
 
@@ -28,15 +34,14 @@ function checkRepository(record: LocalMapRecord, settings: GithubSettings) {
   if (record.repo !== repositoryKey(settings)) throw new Error('数据仓已切换，请重新打开导图。')
 }
 
-export async function publishMap(local: LocalMapRecord, settings: GithubSettings) {
+export async function uploadMap(local: LocalMapRecord, settings: GithubSettings) {
   checkRepository(local, settings)
-  if (!local.repo || !local.dirty) return local
-  const result = await putFile(
+  if (!local.repo || !local.dirty) return null
+  return putFile(
     settings, local.path || mapPath(local.id), serializeDocument(local),
     local.sha ? `Update mind map: ${local.title}` : `Add mind map: ${local.title}`,
     local.sha ?? undefined,
   )
-  return replaceLocal(local, { ...local, path: result.path, sha: result.sha, dirty: false })
 }
 
 export async function deleteMap(prev: LocalMapRecord, settings: GithubSettings) {
@@ -45,16 +50,12 @@ export async function deleteMap(prev: LocalMapRecord, settings: GithubSettings) 
     await removeLocal(prev)
     return '已删除本机导图'
   }
-  const marked = await replaceLocal(prev, { ...prev, deleted: true })
-  try {
-    await deleteFile(settings, prev.path, prev.sha, `Delete mind map: ${prev.title}`)
-    await removeLocal(marked)
-    return '已删除本机与远程文件'
-  } catch (error) {
-    // Show the map again so a failed delete can be reviewed and retried explicitly.
-    await replaceLocal(marked, prev)
-    throw error
-  }
+  // Claim the confirmed revision before contacting GitHub. Keep it readable until
+  // the request succeeds so an interrupted or rejected delete cannot hide the draft.
+  const confirmed = await replaceLocal(prev, prev)
+  await deleteFile(settings, prev.path, prev.sha, `Delete mind map: ${prev.title}`)
+  await removeLocal(confirmed)
+  return '已删除本机与远程文件'
 }
 
 export async function refreshMaps(settings: GithubSettings, isOpen: (id: string) => boolean) {
@@ -119,5 +120,7 @@ export async function refreshMaps(settings: GithubSettings, isOpen: (id: string)
 export async function renameMap(prev: LocalMapRecord, title: string, settings: GithubSettings) {
   checkRepository(prev, settings)
   const next = { ...prev, title: title.trim() || '未命名导图', updatedAt: new Date().toISOString(), dirty: true }
-  return publishMap(await replaceLocal(prev, next), settings)
+  const local = await replaceLocal(prev, next)
+  const result = await uploadMap(local, settings)
+  return result ? replaceLocal(local, { ...local, ...result, dirty: false }) : local
 }

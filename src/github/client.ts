@@ -52,7 +52,7 @@ async function githubFetch(
   // Only set headers GitHub lists in Access-Control-Allow-Headers.
   // Cache-Control is NOT allowed — browsers fail the CORS preflight.
   // Bust cache via fetch cache:'no-store' + query `_=`.
-  headers.set('Accept', 'application/vnd.github+json')
+  if (!headers.has('Accept')) headers.set('Accept', 'application/vnd.github+json')
   headers.set('Authorization', `Bearer ${token}`)
   headers.set('X-GitHub-Api-Version', '2022-11-28')
   if (init.body && !headers.has('Content-Type')) {
@@ -60,12 +60,16 @@ async function githubFetch(
   }
 
   let res: Response
+  const read = !init.method || init.method === 'GET'
   try {
-    res = await fetch(url, { ...init, headers, cache: 'no-store' })
+    res = await fetch(url, { ...init, headers, cache: 'no-store', signal: AbortSignal.timeout(30_000) })
   } catch (networkErr) {
+    if (networkErr instanceof DOMException && networkErr.name === 'TimeoutError') {
+      throw new Error(read ? '读取 GitHub 超过 30 秒，请检查网络后刷新。' : 'GitHub 写入超过 30 秒，请刷新列表核对远端结果。')
+    }
     // Vite /api/github proxy exists only in `vite dev`. Never flip permanently
     // on static hosts (GitHub Pages) — that path 404s and poisoned later calls.
-    if (!useProxy && import.meta.env.DEV) {
+    if (read && !useProxy && import.meta.env.DEV) {
       useProxy = true
       try {
         return await githubFetch(settings, path, init)
@@ -123,6 +127,10 @@ function normalizeFolder(folder: string): string {
   return folder.replace(/^\/+|\/+$/g, '')
 }
 
+function encodeFilePath(path: string): string {
+  return path.split('/').map(encodeURIComponent).join('/')
+}
+
 export function mapPath(id: string): string {
   const folder = normalizeFolder(DEFAULT_FOLDER)
   const name = id.endsWith('.json') ? id : `${id}.json`
@@ -153,10 +161,14 @@ export async function listMaps(
     : `/repos/${owner}/${name}/contents?ref=${encodeURIComponent(DEFAULT_BRANCH)}&${bust}`
 
   const res = await githubFetch(settings, path)
-  if (res.status === 404) {
-    const repoRes = await githubFetch(settings, `/repos/${owner}/${name}`)
-    if (!repoRes.ok) await parseError(repoRes)
-    return { items: [], complete: false }
+  if (res.status === 404 && folder) {
+    // A repository's public metadata does not prove that its branch contents are readable.
+    const treeRes = await githubFetch(settings, `/repos/${owner}/${name}/git/trees/${encodeURIComponent(DEFAULT_BRANCH)}?${bust}`)
+    if (!treeRes.ok) await parseError(treeRes)
+    const root: { truncated: boolean; tree: { path: string }[] } = await treeRes.json()
+    const missing = root.truncated === false && Array.isArray(root.tree) &&
+      root.tree.every(entry => typeof entry.path === 'string' && entry.path !== folder.split('/')[0])
+    return { items: [], complete: missing }
   }
   if (!res.ok) await parseError(res)
 
@@ -178,10 +190,18 @@ export async function getFile(
 ): Promise<{ sha: string; text: string; path: string }> {
   const { owner, name } = requireRepo(settings)
   const bust = `_=${Date.now()}`
-  const apiPath = `/repos/${owner}/${name}/contents/${path}?ref=${encodeURIComponent(ref)}&${bust}`
-  const res = await githubFetch(settings, apiPath)
+  const apiPath = `/repos/${owner}/${name}/contents/${encodeFilePath(path)}?ref=${encodeURIComponent(ref)}&${bust}`
+  const res = await githubFetch(settings, apiPath, { headers: { Accept: 'application/vnd.github.object+json' } })
   if (!res.ok) await parseError(res)
   const data = (await res.json()) as GithubFileContent
+  if (data.encoding === 'none' && data.sha) {
+    // Large files omit inline content. Use the blob from this exact ref, including history reads.
+    const blob = await githubFetch(settings, `/repos/${owner}/${name}/git/blobs/${encodeURIComponent(data.sha)}`, {
+      headers: { Accept: 'application/vnd.github.raw+json' },
+    })
+    if (!blob.ok) await parseError(blob)
+    return { path: data.path, sha: data.sha, text: await blob.text() }
+  }
   if (data.encoding !== 'base64' || typeof data.content !== 'string') {
     throw new GithubApiError(422, '无法解码文件内容')
   }
@@ -209,7 +229,7 @@ export async function putFile(
   sha?: string,
 ): Promise<{ sha: string; path: string }> {
   const { owner, name } = requireRepo(settings)
-  const apiPath = `/repos/${owner}/${name}/contents/${path}`
+  const apiPath = `/repos/${owner}/${name}/contents/${encodeFilePath(path)}`
   const body: Record<string, string> = {
     message,
     content: encodeUtf8ToBase64(contentText),
@@ -242,7 +262,7 @@ export async function deleteFile(
     )
   }
   const { owner, name } = requireRepo(settings)
-  const apiPath = `/repos/${owner}/${name}/contents/${path}`
+  const apiPath = `/repos/${owner}/${name}/contents/${encodeFilePath(path)}`
   const res = await githubFetch(settings, apiPath, {
     method: 'DELETE',
     body: JSON.stringify({

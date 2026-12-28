@@ -25,9 +25,9 @@ export function parseRepo(repo: string): ParsedRepo | null {
   const trimmed = repo.trim()
   const slash = trimmed.indexOf('/')
   if (slash <= 0 || slash === trimmed.length - 1) return null
-  const owner = trimmed.slice(0, slash).trim()
-  const name = trimmed.slice(slash + 1).trim()
-  if (!owner || !name || name.includes('/')) return null
+  const owner = trimmed.slice(0, slash)
+  const name = trimmed.slice(slash + 1)
+  if (!/^[\w-]+$/.test(owner) || !/^[\w.-]+$/.test(name) || name === '.' || name === '..') return null
   if (looksLikeErrorPlaceholder(owner) || looksLikeErrorPlaceholder(name)) {
     return null
   }
@@ -81,12 +81,7 @@ function isNetworkFetchError(err: unknown): boolean {
   )
 }
 
-const NETWORK_FAIL_HINT =
-  '网络/CORS 失败：浏览器未能从 GitHub API 收到 HTTP 响应' +
-  '（常见：断网、跨域预检被拒、广告拦截扩展、或无法访问 api.github.com）。' +
-  '这不是额度用尽——若请求到达 API，限流会显示为「API 限流 (403)」，' +
-  '鉴权失败会显示 401/403 权限文案。请检查网络与扩展后重试；' +
-  '并确认设置里已填写有效的 PAT 与 owner/repo。'
+const NETWORK_FAIL_HINT = '无法连接 GitHub，请检查网络后重试。'
 
 export function friendlyGithubError(err: unknown): string {
   if (err instanceof GithubApiError) {
@@ -100,34 +95,28 @@ export function friendlyGithubError(err: unknown): string {
     }
     switch (err.status) {
       case 401:
-        return '认证失败 (401)：PAT 无效或已过期，请在设置中更新。'
+        return '访问令牌无效或已过期，请在设置中更新。'
+      case 429:
+        return 'GitHub 请求过于频繁，请稍后再试。'
       case 403:
         if (
           /rate limit/i.test(msg) ||
           /secondary rate/i.test(msg) ||
           /API rate limit exceeded/i.test(msg)
         ) {
-          return (
-            'API 限流 (403)：请求过于频繁，请稍后再试。' +
-            '已配置 PAT 时限额更高；也可稍后刷新列表。'
-          )
+          return 'GitHub 请求过于频繁，请稍后再试。'
         }
-        return (
-          '权限不足 (403)：PAT 需要 Contents: Read and write' +
-          '（经典 token 勾选 repo），请确认已授权目标仓库。'
-        )
+        return '访问权限不足，请确认令牌已获得此仓库的内容读写权限。'
       case 404:
-        return '未找到 (404)：仓库/分支/路径不存在，或 PAT 无权访问私有仓库。'
+        return '无法访问文件，请检查仓库名称、main 分支和访问权限。'
       case 409:
-        return shaIssue
-          ? `冲突 (409)：文件 sha 不匹配（可能已被修改）。请刷新列表后重试。${msg ? ` ${msg}` : ''}`
-          : '冲突 (409)：文件已被他人修改，请重新打开后再保存。'
+        return '远端文件有变化，请回到首页刷新列表，核对版本后重试。'
       case 422:
         return shaIssue
-          ? `请求无效 (422)：删除/更新需要有效的文件 sha。${msg ? ` ${msg}` : ''} 请刷新列表后重试。`
-          : `请求无效 (422)：${msg}`
+          ? '文件版本已变化，请刷新列表后重试。'
+          : 'GitHub 无法处理此文件，请检查文件格式和仓库设置。'
       default:
-        return `GitHub API 错误 (${err.status})：${msg}`
+        return 'GitHub 暂时无法完成操作，请稍后重试。'
     }
   }
   if (isNetworkFetchError(err)) {

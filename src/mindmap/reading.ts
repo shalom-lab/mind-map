@@ -85,10 +85,21 @@ export function mergeBranch(full: MindMapFullData, uid: string, branch: MindMapF
 
 type Position = { view: MindMapFullData['view']; collapsed: string[]; layout?: string }
 
-export function initialScene(record: LocalMapRecord) {
+export type CanvasScene = MindMapFullData & { restoredPosition?: boolean }
+
+// Some imports contain an empty view object. The renderer needs both halves of the transform.
+function usableView(view: MindMapFullData['view']) {
+  const state = view?.state as { scale?: number; x?: number; y?: number } | undefined
+  return state && Number.isFinite(state.scale) && Number(state.scale) > 0 &&
+    Number.isFinite(state.x) && Number.isFinite(state.y) &&
+    view?.transform && typeof view.transform === 'object' ? view : null
+}
+
+export function initialScene(record: LocalMapRecord): CanvasScene {
   const data = structuredClone(record.mindMap)
+  data.view = usableView(data.view)
   const saved = readPreference<Position | null>('position:' + mapKey(record), null)
-  const restore = saved && saved.layout === data.layout
+  const restore = saved && saved.layout === data.layout && Array.isArray(saved.collapsed)
   const collapsed = new Set(restore ? saved.collapsed : [])
   let count = 0
   function visit(node: MindMapNode, depth: number, apply: boolean) {
@@ -100,7 +111,8 @@ export function initialScene(record: LocalMapRecord) {
   }
   visit(data.root, 0, false)
   if (restore || (count > 100 && !data.view)) visit(data.root, 0, true)
-  if (restore) data.view = saved.view
+  const position = restore && usableView(saved.view)
+  if (position) return { ...data, view: position, restoredPosition: true }
   return data
 }
 

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MindMapInstance } from 'simple-mind-map'
 import { Shrink, Expand, Keyboard, LocateFixed, Minus, Plus, Presentation, Map as MapIcon, Search, Scan, X } from 'lucide-react'
 import type { MindMapNode } from '../types/map'
 
 const shortcuts = [
   ['搜索命令和节点', 'Ctrl / ⌘ + K'],
+  ['保存导图', 'Ctrl / ⌘ + S'],
   ['添加子节点', 'Tab'], ['添加同级节点', 'Enter'], ['插入父节点', 'Shift + Tab'],
   ['展开或收起', '/'], ['上移或下移', 'Ctrl + ↑ / ↓'], ['添加概要', 'Ctrl + G'],
   ['仅删除当前节点', 'Shift + Backspace'], ['回到中心', 'Ctrl + Enter'],
@@ -82,7 +83,11 @@ function Miniature({ api }: { api: MindMapInstance }) {
 }
 
 export function CanvasNavigation({ api, reading }: { api: MindMapInstance; reading: boolean }) {
-  const [scale, setScale] = useState(api.view.scale)
+  const subscribeScale = useCallback((notify: () => void) => {
+    api.on('scale', notify)
+    return () => api.off('scale', notify)
+  }, [api])
+  const scale = useSyncExternalStore(subscribeScale, () => api.view.scale)
   const [mini,setMini] = useState(false)
   const [find,setFind] = useState(false)
   const [query,setQuery] = useState('')
@@ -93,13 +98,11 @@ export function CanvasNavigation({ api, reading }: { api: MindMapInstance; readi
   const [showKeys, setShowKeys] = useState(false)
   const [error,setError] = useState('')
   useEffect(() => {
-    const zoom = (v: unknown) => setScale(Number(v))
-    setScale(api.view.scale)
     const results = (data: unknown) => setInfo(data as typeof info)
     const fullscreen = () => setFull(!!document.fullscreenElement)
-    api.on('scale',zoom); api.on('search_info_change',results)
+    api.on('search_info_change',results)
     document.addEventListener('fullscreenchange',fullscreen)
-    return () => { api.off('scale',zoom); api.off('search_info_change',results); document.removeEventListener('fullscreenchange',fullscreen) }
+    return () => { api.off('search_info_change',results); document.removeEventListener('fullscreenchange',fullscreen) }
   },[api])
   const toggleFind = () => { setFind(!find); api.search.endSearch(); setSearched('') }
   return <footer className="editor-footer canvas-navigation">

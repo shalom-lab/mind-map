@@ -11,7 +11,7 @@ import { loadSettings, repositoryKey } from '../github/storage'
 import { validateTree } from '../mindmap/validateTree'
 
 const IDB_NAME = 'mindmap-byok'
-const IDB_VERSION = 3
+const IDB_VERSION = 4
 const IDB_STORE = 'repositoryMaps'
 const HISTORY = 'versions'
 
@@ -22,10 +22,25 @@ function openIdb(): Promise<IDBDatabase> {
     req.onerror = () => reject(req.error)
     req.onupgradeneeded = () => {
       const db = req.result
-      const versions = db.createObjectStore(HISTORY, { keyPath: ['repo', 'id', 'revision'] })
-      versions.createIndex('document', ['repo', 'id', 'savedAt'])
-      versions.createIndex('repository', ['repo', 'savedAt'])
-      if (db.objectStoreNames.contains(IDB_STORE)) return
+      if (!db.objectStoreNames.contains(HISTORY)) {
+        const versions = db.createObjectStore(HISTORY, { keyPath: ['repo', 'id', 'revision'] })
+        versions.createIndex('document', ['repo', 'id', 'savedAt'])
+        versions.createIndex('repository', ['repo', 'savedAt'])
+      }
+      if (db.objectStoreNames.contains(IDB_STORE)) {
+        // A tab could close between marking a row deleted and receiving GitHub's reply.
+        // Make the local copy available. Normal refresh reconciles it without issuing a DELETE.
+        const pending = req.transaction!.objectStore(IDB_STORE).openCursor()
+        pending.onsuccess = () => {
+          const row = pending.result
+          if (!row) return
+          if (row.value.deleted) {
+            row.update({ ...row.value, deleted: false, revision: crypto.randomUUID() })
+          }
+          row.continue()
+        }
+        return
+      }
       const store = db.createObjectStore(IDB_STORE, { keyPath: ['repo', 'id'] })
       store.createIndex('repo', 'repo')
       if (!db.objectStoreNames.contains('maps')) return
@@ -148,15 +163,25 @@ export function removeLocal(record: LocalMapRecord) {
 // Only unbound local drafts can follow a first-time connection.
 export function attachLocalDrafts(repo: string) {
   return transaction('readwrite', store => {
+    const versions = store.transaction.objectStore(HISTORY)
+    const history = versions.index('document')
     const request = store.index('repo').openCursor('')
     request.onsuccess = () => {
       const cursor = request.result
       if (!cursor) return
       const draft: LocalMapRecord = cursor.value
-      const lookup = store.get([repo, draft.id])
-      lookup.onsuccess = () => {
-        const id = lookup.result ? crypto.randomUUID() : draft.id
+      const lookup = store.getKey([repo, draft.id])
+      const collision = history.getKey(IDBKeyRange.bound([repo, draft.id, 0], [repo, draft.id, Infinity]))
+      const oldVersions = history.getAll(IDBKeyRange.bound(['', draft.id, 0], ['', draft.id, Infinity]))
+      oldVersions.onsuccess = () => {
+        // Requests in this transaction complete in order. Keep unrelated history separate,
+        // even when the destination document has since been deleted.
+        const id = lookup.result || collision.result ? crypto.randomUUID() : draft.id
         store.add({ ...draft, repo, id, revision: crypto.randomUUID(), sha: null, path: null, dirty: true })
+        for (const version of oldVersions.result as Version[]) {
+          versions.add({ ...version, repo, id })
+          versions.delete(['', draft.id, version.revision])
+        }
         cursor.delete()
         cursor.continue()
       }

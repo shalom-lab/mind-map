@@ -1,5 +1,5 @@
 import { withoutCustomBackground } from '../mindmap/themes'
-import { BookOpen, History, Search, ChevronRight, Pencil } from 'lucide-react'
+import { BookOpen, History, Search, ChevronRight, Pencil, Settings } from 'lucide-react'
 import { mapKey, initialScene, rememberPosition, rememberPreview, findPath, mergeBranch, bindReadingEmphasis } from '../mindmap/reading'
 import { usePreference } from '../preferences'
 import { VersionDialog } from '../components/VersionDialog'
@@ -7,7 +7,7 @@ import { CommandDialog } from '../components/CommandDialog'
 import { KnowledgePanel } from '../components/KnowledgePanel'
 import { titleFromNode } from '../types/map'
 import { CanvasNavigation } from '../components/CanvasNavigation'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { MindMapInstance } from 'simple-mind-map'
 import { EditorTools } from '../components/EditorTools'
 import { MindMapCanvas } from '../components/MindMapCanvas'
@@ -25,7 +25,7 @@ interface Props {
   onBack: () => void
   maps: LocalMapRecord[]
   targetUid?: string
-  onSave: (automatic?: boolean) => Promise<boolean>
+  onSave: (automatic: boolean, commit: (write: () => Promise<void>) => Promise<void>) => Promise<void>
   onRestore: (doc: MapDocument) => Promise<void>
   onOpenSettings: () => void
   onLocalDraft: (doc: MapDocument, dirty: boolean) => Promise<void>
@@ -65,8 +65,8 @@ export function EditorPage({
   const [versions, setVersions] = useState(false)
   const [commands, setCommands] = useState(false)
   const [autoSync, setAutoSync] = usePreference('auto-sync:' + record.repo, false)
-  const fullScene = useRef(scene)
-  const opened = useRef(false)
+  const [fullScene, setFullScene] = useState<MindMapFullData>(scene)
+  const [locateUid, setLocateUid] = useState(targetUid)
   const attempted = useRef('')
   const positionKey = mapKey(record)
   const lastStamp = useRef(record.updatedAt)
@@ -100,6 +100,7 @@ export function EditorPage({
   const initialDirty = useRef(record.dirty)
   const localKey = useRef('')
   const remoteKey = useRef<string | null>(null)
+  const uploading = useRef<Promise<void> | null>(null)
   const pendingWrite = useRef(Promise.resolve())
   const enqueue = useCallback((write: () => Promise<void>) => {
     const result = pendingWrite.current.then(write)
@@ -129,9 +130,9 @@ export function EditorPage({
       id: record.id,
       title: titleRef.current.trim() || '未命名导图',
       updatedAt: new Date().toISOString(),
-      mindMap: focus ? mergeBranch(fullScene.current, focus, data) : data,
+      mindMap: focus ? mergeBranch(fullScene, focus, data) : data,
     }
-  }, [record.id, focus])
+  }, [record.id, focus, fullScene])
 
   const flushDraft = useCallback(() => {
     if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
@@ -143,7 +144,7 @@ export function EditorPage({
     return enqueue(async () => {
       const key = contentKey(doc)
       if (localKey.current !== key) {
-        await onLocalDraft(doc, remoteKey.current !== key)
+        await onLocalDraft(doc, !!uploading.current || remoteKey.current !== key)
         lastStamp.current = doc.updatedAt
         localKey.current = key
       }
@@ -179,22 +180,21 @@ export function EditorPage({
   const handleReady = useCallback((api: MindMapInstance) => {
     apiRef.current = api
     const doc = currentDoc()
-    if (doc && !opened.current) {
+    if (doc && !localKey.current) {
       localKey.current = contentKey(doc)
       remoteKey.current = initialDirty.current ? null : localKey.current
     }
     setCanvasApi(api)
     api.setMode(reading ? 'readonly' : 'edit')
-    if (!opened.current && targetUid) {
+    if (locateUid) {
       const locate = () => {
         api.off('node_tree_render_end', locate)
-        api.execCommand('GO_TARGET_NODE', targetUid)
+        api.execCommand('GO_TARGET_NODE', locateUid)
       }
       if (api.renderer.root) locate()
       else api.on('node_tree_render_end', locate)
     }
-    opened.current = true
-  }, [currentDoc, targetUid, reading])
+  }, [currentDoc, locateUid, reading])
 
   const commitTitle = () => {
     const next = titleDraft.trim() || '未命名导图'
@@ -229,18 +229,24 @@ export function EditorPage({
       showDraftError(error)
       return
     }
-    await enqueue(async () => {
-      const synced = await onSave(automatic)
-      if (synced) remoteKey.current = localKey.current
-    }).catch(() => { /* The workspace reports remote errors and retains the local draft. */ })
+    if (uploading.current) return uploading.current
+    const sentKey = localKey.current
+    const task = onSave(automatic, write => enqueue(async () => {
+      await write()
+      remoteKey.current = sentKey
+    })).catch(() => { /* The workspace reports remote errors and retains the local draft. */ })
+    uploading.current = task
+    try { await task }
+    finally { uploading.current = null }
   }
 
+  const autoSave = useEffectEvent(() => handleSave(true))
   useEffect(() => {
     if (!configured || !autoSync || busy || pending || draftError || !record.dirty ||
       !changes.current || attempted.current === record.revision) return
     const timer = window.setTimeout(() => {
       attempted.current = record.revision
-      void handleSave(true)
+      void autoSave()
     }, 3000)
     return () => window.clearTimeout(timer)
   }, [configured, autoSync, busy, pending, draftError, record.revision, record.dirty])
@@ -249,7 +255,7 @@ export function EditorPage({
     if (reading && canvasApi) return bindReadingEmphasis(canvasApi)
   }, [reading, canvasApi])
 
-  const focusPath = focus ? findPath(fullScene.current.root, focus) : []
+  const focusPath = focus ? findPath(fullScene.root, focus) : []
   async function changeFocus(uid: string) {
     if (!canvasApi || uid === focus) return
     try { await flushDraft() } catch (error) { showDraftError(error); return }
@@ -258,8 +264,9 @@ export function EditorPage({
     const branch = uid ? findPath(full.root, uid).at(-1) : null
     if (uid && !branch) return
     if (!focus) rememberPosition(canvasApi, positionKey)
-    fullScene.current = full
-    const next = branch ? { ...full, root: structuredClone(branch), view: null } : full
+    setFullScene(full)
+    setLocateUid(undefined)
+    const next = branch ? { ...full, root: structuredClone(branch), view: null } : { ...full, restoredPosition: true }
     if (branch) next.root.data.expand = true
     setScene(next)
     setSelectedUid('')
@@ -276,8 +283,16 @@ export function EditorPage({
     }
     canvasApi.setMode(reading ? 'edit' : 'readonly')
     setReading(!reading)
-    setDetails(false)
+    setDetails(!reading && window.matchMedia('(max-width: 720px) and (orientation: portrait)').matches)
   }
+
+  const openBranch = useEffectEvent((uid: string) => changeFocus(uid))
+  const saveShortcut = useEffectEvent(() => {
+    if (busy || reading) return
+    titleInputRef.current?.blur()
+    apiRef.current?.renderer.textEdit.hideEditTextBox()
+    void handleSave()
+  })
 
   useEffect(() => {
     if (!canvasApi) return
@@ -285,15 +300,17 @@ export function EditorPage({
       const node = target as import('simple-mind-map').RenderNode
       const uid = String(node.getData('uid') || '')
       setSelectedUid(uid)
-      if (reading && mouse instanceof MouseEvent && mouse.detail === 2) void changeFocus(uid)
+      if (reading && mouse instanceof MouseEvent && mouse.detail === 2) void openBranch(uid)
     }
     const keys = (event: KeyboardEvent) => {
       if (document.querySelector('dialog[open], .modal-backdrop') || event.isComposing) return
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        event.stopPropagation()
-        setCommands(true)
-      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+      const key = event.key.toLowerCase()
+      if (key !== 'k' && key !== 's') return
+      event.preventDefault()
+      event.stopPropagation()
+      if (key === 'k') setCommands(true)
+      else if (!event.repeat) saveShortcut()
     }
     const persist = () => { if (!focus) rememberPosition(canvasApi, positionKey) }
     let timer: number
@@ -312,16 +329,24 @@ export function EditorPage({
       window.removeEventListener('keydown', keys, true)
       window.removeEventListener('pagehide', persist)
     }
-  }, [canvasApi, reading, focus, positionKey, title])
+  }, [canvasApi, reading, focus, positionKey])
 
   const leaveEditor = async (next: () => void) => {
+    const revision = changes.current
     try { await flushDraft() }
     catch (error) { showDraftError(error); return }
-    if (canvasApi && !focus) rememberPosition(canvasApi, positionKey)
-    if (canvasApi && !focus && next === onBack) rememberPreview(canvasApi, positionKey, lastStamp.current)
-    if (configured && autoSync && changes.current && !draftError && (next === onBack || next === onNew || next === onImport)) {
+    if (uploading.current) await uploading.current
+    if (configured && autoSync && changes.current && localKey.current !== remoteKey.current &&
+      !draftError && (next === onBack || next === onNew || next === onImport)) {
       await handleSave(true)
     }
+    // Changes made during a slow upload must reach IndexedDB before unmounting.
+    if (revision !== changes.current) {
+      try { await flushDraft() }
+      catch (error) { showDraftError(error); return }
+    }
+    if (canvasApi && !focus) rememberPosition(canvasApi, positionKey)
+    if (canvasApi && !focus && next === onBack) rememberPreview(canvasApi, positionKey, lastStamp.current)
     next()
   }
 
@@ -400,7 +425,9 @@ export function EditorPage({
           <button className="btn" onClick={toggleReading} disabled={!canvasApi}>
             {reading ? <><Pencil size={14} />编辑</> : <><BookOpen size={14} />阅读</>}
           </button>
-          {reading && <button className="btn" onClick={() => setDetails(!details)}>详情</button>}
+          {reading && <button className="btn" aria-expanded={details} onClick={() => setDetails(!details)}>
+            {details ? '收起详情' : '查看详情'}
+          </button>}
           {!reading && <>
           <button className="btn" title="历史版本" aria-label="历史版本" disabled={busy}
             onClick={() => void leaveEditor(() => setVersions(true))}><History size={15} /></button>
@@ -413,11 +440,12 @@ export function EditorPage({
           }}>{focus ? '导出分支' : '导出…'}</button>
 
           <button type="button" className="btn" disabled={busy} onClick={() => void leaveEditor(onOpenSettings)}>
-            <span className="ui-emoji" aria-hidden="true">⚙️</span>设置
+            <Settings size={14} />设置
           </button>
           <button
             type="button"
             className="btn primary"
+            title="保存导图 (Ctrl / ⌘ + S)"
             onClick={() => void handleSave()}
             disabled={busy}
           >
@@ -434,14 +462,13 @@ export function EditorPage({
       <div className="canvas">
         {!reading && <EditorTools maps={maps} mapId={record.id} storageKey={positionKey} onChange={scheduleDraft} api={canvasApi} layout={layout} theme={theme}
           onFocus={uid => void changeFocus(uid)} onLayout={handleLayout} onTheme={handleTheme} />}
-        {reading && details && canvasApi && <aside className="map-panel reading-panel">
-          <header><strong>详情</strong><button onClick={() => setDetails(false)}>×</button></header>
+        {reading && details && canvasApi && <aside className="map-panel reading-panel" aria-label="知识点详情">
           <div className="drawer-body"><KnowledgePanel api={canvasApi} maps={maps} mapId={record.id} storageKey={positionKey} uid={selectedUid} jump={setSelectedUid} /></div>
         </aside>}
         <MindMapCanvas
           key={focus}
           sceneKey={record.id}
-          locateOnOpen={!!targetUid && !opened.current}
+          locateOnOpen={!!locateUid}
           data={scene}
           onReady={handleReady}
           onChange={reading ? () => {} : scheduleDraft}

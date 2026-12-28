@@ -234,7 +234,9 @@ export function EditorTools({ api, layout, theme, onChange, onLayout, onTheme, m
         onClick={() => painting ? api?.painter.onEndPainter() : api?.painter.startPainter()}>
         <ToolIcon label="格式刷" />格式刷
       </button>
-      {action('图片', () => imageInput.current?.click())}
+      <button className="btn" disabled={!selected} onClick={() => { setHint(''); imageInput.current?.click() }}>
+        <ToolIcon label="图片" />图片
+      </button>
       <input hidden ref={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" onChange={e => {
         void insertImage(e.target.files?.[0]); e.target.value = ''
       }} />
